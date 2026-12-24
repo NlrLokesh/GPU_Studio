@@ -147,6 +147,8 @@ def test_start_studio_ps1_static_loopback_and_hygiene_checks() -> None:
     assert "Refusing non-loopback BindHost" in content
     assert '"127.0.0.1"' in content
     assert ("C:" + "\\Users\\") not in content
+    assert "-WorkingDirectory $FrontendDir" in content
+    assert '"--prefix", $FrontendDir' not in content
 
 
 def test_start_studio_ps1_parses_cleanly_and_refuses_non_loopback() -> None:

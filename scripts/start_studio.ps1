@@ -35,8 +35,19 @@ $env:STUDIO_PORT = "$BackendPort"
 $env:PYTHONPATH = $BackendDir
 
 Write-Host "Starting Virtual GPU Studio Control Plane on http://${BindHost}:${BackendPort} ..." -ForegroundColor Green
+$BackendArgs = @(
+    "-m",
+    "uvicorn",
+    "app.main:app",
+    "--app-dir",
+    "`"$BackendDir`"",
+    "--host",
+    $BindHost,
+    "--port",
+    "$BackendPort"
+)
 $BackendProc = Start-Process -FilePath $PythonExe `
-    -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", $BindHost, "--port", "$BackendPort") `
+    -ArgumentList $BackendArgs `
     -WorkingDirectory $BackendDir `
     -NoNewWindow `
     -PassThru
@@ -48,9 +59,18 @@ try {
             throw "Frontend node_modules not found. Run: npm --prefix frontend install"
         }
         Write-Host "Starting Dark Telemetry Studio UI on http://${BindHost}:${FrontendPort} ..." -ForegroundColor Cyan
+        $FrontendArgs = @(
+            "run",
+            "dev",
+            "--",
+            "--host",
+            $BindHost,
+            "--port",
+            "$FrontendPort"
+        )
         $FrontendProc = Start-Process -FilePath "npm.cmd" `
-            -ArgumentList @("--prefix", $FrontendDir, "run", "dev", "--", "--host", $BindHost, "--port", "$FrontendPort") `
-            -WorkingDirectory $RepoRoot `
+            -ArgumentList $FrontendArgs `
+            -WorkingDirectory $FrontendDir `
             -NoNewWindow `
             -PassThru
     }
@@ -69,9 +89,11 @@ try {
 finally {
     Write-Host "Shutting down Virtual GPU Studio..." -ForegroundColor Yellow
     if ($null -ne $FrontendProc -and -not $FrontendProc.HasExited) {
+        & taskkill /PID $FrontendProc.Id /T /F 2>$null | Out-Null
         Stop-Process -Id $FrontendProc.Id -Force -ErrorAction SilentlyContinue
     }
     if ($null -ne $BackendProc -and -not $BackendProc.HasExited) {
+        & taskkill /PID $BackendProc.Id /T /F 2>$null | Out-Null
         Stop-Process -Id $BackendProc.Id -Force -ErrorAction SilentlyContinue
     }
 }
