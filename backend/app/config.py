@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_BLENDER_WINDOWS_PATH = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
-STUDIO_VERSION = "1.0.0"
+STUDIO_VERSION = "1.1.0"
 
 
 class Settings(BaseSettings):
@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     studio_db_path: str = "data/gpu_studio.db"
     studio_env: str = "development"
     studio_require_api_key: bool = False
+    antigravity_mcp_config_path: str = ""
     strict_no_card_mode: bool = True
     global_kill_switch: bool = False
     windows_toast_enabled: bool = True

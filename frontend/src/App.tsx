@@ -18,17 +18,34 @@ import type {
   Alert,
   HealthResponse,
   Job,
+  LiveSummaryResponse,
   PageId,
   Project,
   Provider,
   StudioSettings,
+  UiMode,
   VaultObject,
 } from "./types/api";
 
+const UI_MODE_STORAGE_KEY = "gpu_studio_ui_mode";
+
+function readInitialUiMode(): UiMode {
+  if (typeof window === "undefined") return "simple";
+  try {
+    return window.localStorage.getItem(UI_MODE_STORAGE_KEY) === "engineer"
+      ? "engineer"
+      : "simple";
+  } catch {
+    return "simple";
+  }
+}
+
 export function App() {
   const [activePage, setActivePage] = useState<PageId>("overview");
+  const [uiMode, setUiMode] = useState<UiMode>(readInitialUiMode);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [studioSettings, setStudioSettings] = useState<StudioSettings | null>(null);
+  const [liveSummary, setLiveSummary] = useState<LiveSummaryResponse | null>(null);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -40,12 +57,22 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyKillSwitch, setBusyKillSwitch] = useState<boolean>(false);
 
+  const handleChangeUiMode = useCallback((mode: UiMode) => {
+    setUiMode(mode);
+    try {
+      window.localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, []);
+
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
     try {
       const [
         healthData,
         settingsData,
+        liveData,
         providersData,
         alertsData,
         jobsData,
@@ -54,6 +81,7 @@ export function App() {
       ] = await Promise.all([
         apiClient.getHealth(),
         apiClient.getStudioSettings(),
+        apiClient.getLiveSummary(),
         apiClient.listProviders(),
         apiClient.listAlerts(false, 100),
         apiClient.listJobs(50),
@@ -63,6 +91,7 @@ export function App() {
 
       setHealth(healthData);
       setStudioSettings(settingsData);
+      setLiveSummary(liveData);
       setProviders(providersData);
       setAlerts(alertsData);
       setJobs(jobsData);
@@ -151,6 +180,7 @@ export function App() {
       <TopStatusBanner
         studioSettings={studioSettings}
         providers={providers}
+        uiMode={uiMode}
         busyKillSwitch={busyKillSwitch}
         onReleaseKillSwitch={() => void handleReleaseKillSwitch()}
         onNavigate={setActivePage}
@@ -160,9 +190,12 @@ export function App() {
       <HeaderBar
         health={health}
         studioSettings={studioSettings}
+        liveSummary={liveSummary}
         wsStatus={wsStatus}
+        uiMode={uiMode}
         busyKillSwitch={busyKillSwitch}
         refreshing={refreshing}
+        onChangeUiMode={handleChangeUiMode}
         onToggleKillSwitch={() => void handleToggleKillSwitch()}
         onManualRefresh={() => void refreshAll()}
       />
@@ -171,6 +204,7 @@ export function App() {
       <div className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col lg:flex-row">
         <Sidebar
           activePage={activePage}
+          uiMode={uiMode}
           unackedAlertCount={unackedAlertCount}
           activeProvidersCount={activeProvidersCount}
           onSelectPage={setActivePage}
@@ -210,6 +244,8 @@ export function App() {
                   studioSettings={studioSettings}
                   providers={providers}
                   jobs={jobs}
+                  liveSummary={liveSummary}
+                  uiMode={uiMode}
                   onRefresh={refreshAll}
                   onNavigate={setActivePage}
                 />
@@ -218,35 +254,50 @@ export function App() {
                 <ProviderRadarPage
                   studioSettings={studioSettings}
                   providers={providers}
+                  liveSummary={liveSummary}
+                  uiMode={uiMode}
                   onRefresh={refreshAll}
                 />
               )}
               {activePage === "projects" && (
-                <ProjectsKeysPage projects={projects} onRefresh={refreshAll} />
+                <ProjectsKeysPage
+                  projects={projects}
+                  uiMode={uiMode}
+                  onRefresh={refreshAll}
+                />
               )}
               {activePage === "chaos" && (
                 <ChaosPlaygroundPage
                   projects={projects}
                   providers={providers}
+                  uiMode={uiMode}
                   onRefresh={refreshAll}
                 />
               )}
               {activePage === "batch" && (
-                <BatchQueuePage projects={projects} onRefresh={refreshAll} />
+                <BatchQueuePage
+                  projects={projects}
+                  uiMode={uiMode}
+                  onRefresh={refreshAll}
+                />
               )}
               {activePage === "vault" && (
                 <ArtifactVaultPage
                   studioSettings={studioSettings}
                   providers={providers}
                   vaultObjects={vaultObjects}
+                  uiMode={uiMode}
                   onRefresh={refreshAll}
                 />
               )}
-              {activePage === "mcp" && <McpConnectorPage />}
+              {activePage === "mcp" && (
+                <McpConnectorPage uiMode={uiMode} onRefresh={refreshAll} />
+              )}
               {activePage === "alerts" && (
                 <AlertsAuditPage
                   studioSettings={studioSettings}
                   alerts={alerts}
+                  uiMode={uiMode}
                   onRefresh={refreshAll}
                 />
               )}

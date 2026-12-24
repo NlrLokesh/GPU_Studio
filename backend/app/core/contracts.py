@@ -97,6 +97,15 @@ class TelemetryEventType(StrEnum):
     FAILOVER_TRIGGERED = "FAILOVER_TRIGGERED"
     ALERT_FIRED = "ALERT_FIRED"
     KILL_SWITCH_CHANGED = "KILL_SWITCH_CHANGED"
+    MCP_STATUS_CHANGED = "MCP_STATUS_CHANGED"
+
+
+class ProjectType(StrEnum):
+    WEBSITE = "WEBSITE"
+    VOICE_APP = "VOICE_APP"
+    BLENDER_3D = "BLENDER_3D"
+    AI_BOT = "AI_BOT"
+    OTHER = "OTHER"
 
 
 class ChaosFaultType(StrEnum):
@@ -249,6 +258,8 @@ class StudioSettingsView(BaseModel):
     active_artifact_backend: ArtifactBackend
     webhook_discord_url_ref: str | None = None
     windows_toast_enabled: bool
+    mcp_bridge_enabled: bool = True
+    last_mcp_activity_at: str | None = None
     updated_at: str
 
 
@@ -257,6 +268,7 @@ class StudioSettingsUpdateRequest(BaseModel):
     active_artifact_backend: ArtifactBackend | None = None
     webhook_discord_url_ref: str | None = None
     windows_toast_enabled: bool | None = None
+    mcp_bridge_enabled: bool | None = None
     actor: str = "founder"
 
 
@@ -389,8 +401,39 @@ class ProjectView(BaseModel):
     daily_usd_equiv_cap: float
     rpm_limit: int
     active: bool
+    project_type: ProjectType = ProjectType.OTHER
+    local_origin: str | None = None
+    is_sample: bool = False
     created_at: str
     active_key_count: int = 0
+
+
+class ProjectCreateRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    name: str = Field(min_length=1, max_length=80)
+    project_type: ProjectType = ProjectType.WEBSITE
+    is_commercial: bool = False
+    has_private_data: bool = True
+    local_origin: str | None = None
+    daily_usd_equiv_cap: float = Field(default=0.0, ge=0.0)
+    rpm_limit: int = Field(default=60, ge=1, le=10000)
+    key_label: str = "Default Website Key"
+
+
+class ProjectUpdateRequest(BaseModel):
+    model_config = ConfigDict(use_enum_values=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    project_type: ProjectType | None = None
+    is_commercial: bool | None = None
+    has_private_data: bool | None = None
+    default_commercial: bool | None = None
+    default_privacy: PrivacyLevel | None = None
+    active: bool | None = None
+    local_origin: str | None = None
+    daily_usd_equiv_cap: float | None = Field(default=None, ge=0.0)
+    rpm_limit: int | None = Field(default=None, ge=1, le=10000)
 
 
 class ProjectKeyCreateRequest(BaseModel):
@@ -406,6 +449,56 @@ class ProjectKeyCreatedResponse(BaseModel):
     raw_api_key: str
     scopes: list[str]
     created_at: str
+
+
+class ProjectCreatedResponse(BaseModel):
+    project: ProjectView
+    api_key: ProjectKeyCreatedResponse
+
+
+class ProviderConnectionField(BaseModel):
+    key: str
+    label: str
+    secret: bool = True
+    required: bool = True
+    configured: bool = False
+    placeholder: str = ""
+
+
+class ProviderConnectionInfo(BaseModel):
+    provider_id: str
+    credentials_configured: bool
+    required_fields: list[ProviderConnectionField] = Field(default_factory=list)
+    signup_url: str | None = None
+    plain_english_guide: str
+    is_locked_paid: bool = False
+    connection_status: str
+
+
+class ProviderConnectRequest(BaseModel):
+    credentials: dict[str, str] = Field(default_factory=dict)
+    portal_spend_limit_confirmed: bool | None = None
+    test_connection: bool = True
+    actor: str = "founder"
+
+
+class ProviderDisconnectRequest(BaseModel):
+    clear_credentials: bool = True
+    actor: str = "founder"
+
+
+class McpToggleRequest(BaseModel):
+    enabled: bool
+    actor: str = "founder"
+
+
+class McpInstallRequest(BaseModel):
+    run_self_test: bool = True
+    actor: str = "founder"
+
+
+class McpUninstallRequest(BaseModel):
+    actor: str = "founder"
 
 
 class ProjectKeyView(BaseModel):

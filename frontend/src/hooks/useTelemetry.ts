@@ -24,6 +24,7 @@ const REFRESH_EVENT_TYPES = new Set<TelemetryEvent["event_type"]>([
   "PROVIDER_STATE_CHANGED",
   "QUOTA_UPDATED",
   "JOB_UPDATE",
+  "MCP_STATUS_CHANGED",
 ]);
 
 function buildToastFromEvent(event: TelemetryEvent): ToastItem | null {
@@ -78,6 +79,35 @@ function buildToastFromEvent(event: TelemetryEvent): ToastItem | null {
             ? "All remote cloud GPU routing halted immediately."
             : "Remote cloud routing unlocked.")
       ),
+      providerId: null,
+      timestamp: event.timestamp,
+    };
+  }
+
+  if (event.event_type === "MCP_STATUS_CHANGED") {
+    const installed = payload.installed_in_antigravity;
+    const paused = payload.bridge_paused;
+    let title = "Antigravity Bridge Updated";
+    let message = "Connection status synced.";
+    if (installed === false) {
+      title = "Antigravity Disconnected";
+      message = "Removed virtual-gpu-studio from Antigravity config.";
+    } else if (installed === true && paused === false) {
+      title = "Antigravity Connected";
+      message = "Your 6 GPU tools are connected and ready.";
+    } else if (paused === true) {
+      title = "Antigravity Bridge Paused";
+      message = "MCP tool calls are paused immediately without restarting Antigravity.";
+    } else if (paused === false) {
+      title = "Antigravity Bridge Resumed";
+      message = "MCP tool calls are active again.";
+    }
+    return {
+      id,
+      eventType: event.event_type,
+      severity: "INFO",
+      title,
+      message,
       providerId: null,
       timestamp: event.timestamp,
     };

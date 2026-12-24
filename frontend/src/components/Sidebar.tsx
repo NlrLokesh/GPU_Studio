@@ -9,10 +9,11 @@ import {
   Zap,
 } from "lucide-react";
 import type { ComponentType } from "react";
-import type { PageId } from "../types/api";
+import type { PageId, UiMode } from "../types/api";
 
 interface SidebarProps {
   activePage: PageId;
+  uiMode: UiMode;
   unackedAlertCount: number;
   activeProvidersCount: number;
   onSelectPage: (page: PageId) => void;
@@ -25,7 +26,58 @@ interface NavItem {
   icon: ComponentType<{ className?: string }>;
 }
 
-const NAV_ITEMS: NavItem[] = [
+const SIMPLE_NAV_ITEMS: NavItem[] = [
+  {
+    id: "overview",
+    label: "Home & Live Status",
+    subtitle: "What's Running Right Now",
+    icon: Gauge,
+  },
+  {
+    id: "providers",
+    label: "Free GPU Accounts",
+    subtitle: "Connect, Test & Pause",
+    icon: Radar,
+  },
+  {
+    id: "projects",
+    label: "My Websites & Apps",
+    subtitle: "Add Apps & Copy Prompts",
+    icon: FolderKey,
+  },
+  {
+    id: "mcp",
+    label: "Connect Antigravity",
+    subtitle: "1-Click Connect or Pause",
+    icon: Plug,
+  },
+  {
+    id: "chaos",
+    label: "Run & Test Failover",
+    subtitle: "Try Safe Safety Checks",
+    icon: Zap,
+  },
+  {
+    id: "batch",
+    label: "Batch & Blender Jobs",
+    subtitle: "Multi-Frame & Training",
+    icon: Layers,
+  },
+  {
+    id: "vault",
+    label: "File Storage",
+    subtitle: "Saved Models & Cleanup",
+    icon: HardDrive,
+  },
+  {
+    id: "alerts",
+    label: "Alerts & Safety Log",
+    subtitle: "Notifications & History",
+    icon: Bell,
+  },
+];
+
+const ENGINEER_NAV_ITEMS: NavItem[] = [
   {
     id: "overview",
     label: "Cluster Command",
@@ -78,10 +130,14 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Sidebar({
   activePage,
+  uiMode,
   unackedAlertCount,
   activeProvidersCount,
   onSelectPage,
 }: SidebarProps) {
+  const isSimple = uiMode === "simple";
+  const navItems = isSimple ? SIMPLE_NAV_ITEMS : ENGINEER_NAV_ITEMS;
+
   return (
     <aside className="w-full shrink-0 border-b border-slate-800/80 bg-[#080d14]/85 lg:w-64 lg:border-b-0 lg:border-r">
       <nav
@@ -89,9 +145,9 @@ export function Sidebar({
         className="flex gap-1.5 overflow-x-auto p-3 lg:sticky lg:top-[65px] lg:flex-col lg:overflow-visible"
       >
         <div className="mb-1 hidden px-2.5 pt-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500 lg:block">
-          Control Plane (8 Modules)
+          {isSimple ? "Menu" : "Control Plane (8 Modules)"}
         </div>
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const Icon = item.icon;
           const active = activePage === item.id;
           return (

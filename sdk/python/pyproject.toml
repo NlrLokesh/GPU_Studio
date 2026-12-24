@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpu-studio-sdk"
-version = "1.0.0"
+version = "1.1.0"
 description = "Typed Python SDK (sync & async) for the Virtual GPU Studio & Compute Gateway"
 requires-python = ">=3.11"
 dependencies = [

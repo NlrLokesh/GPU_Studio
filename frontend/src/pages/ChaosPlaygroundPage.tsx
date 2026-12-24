@@ -18,11 +18,13 @@ import type {
   Project,
   Provider,
   TaskType,
+  UiMode,
 } from "../types/api";
 
 interface ChaosPlaygroundPageProps {
   projects: Project[];
   providers: Provider[];
+  uiMode?: UiMode;
   onRefresh: () => Promise<void>;
 }
 
@@ -45,8 +47,10 @@ const TASK_TYPES: TaskType[] = [
 export function ChaosPlaygroundPage({
   projects,
   providers,
+  uiMode = "engineer",
   onRefresh,
 }: ChaosPlaygroundPageProps) {
+  const isSimple = uiMode === "simple";
   const [projectId, setProjectId] = useState<string>(
     projects[0]?.project_id ?? "telugu-voice-studio"
   );
@@ -317,10 +321,18 @@ export function ChaosPlaygroundPage({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-white">Live Playground & Chaos Verification</h2>
+        <h2 className="text-xl font-bold text-white">
+          {isSimple ? "Run & Test Failover" : "Live Playground & Chaos Verification"}
+        </h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          Submit live jobs through <code className="text-emerald-300 tabular-mono">POST /v1/jobs</code>{" "}
-          or execute one-click fault injection and policy guardrail proofs against SQLite state.
+          {isSimple
+            ? "Run a quick test job or try safe 1-click checks showing how GPU Studio protects your $0 budget and privacy."
+            : (
+              <>
+                Submit live jobs through <code className="text-emerald-300 tabular-mono">POST /v1/jobs</code>{" "}
+                or execute one-click fault injection and policy guardrail proofs against SQLite state.
+              </>
+            )}
         </p>
       </div>
 

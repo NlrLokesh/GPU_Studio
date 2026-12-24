@@ -1,6 +1,6 @@
 [project]
 name = "gpu-studio-backend"
-version = "1.0.0"
+version = "1.1.0"
 description = "Free-Tier-Only Virtual GPU Studio & Compute Gateway Control Plane"
 requires-python = ">=3.11"
 dependencies = [

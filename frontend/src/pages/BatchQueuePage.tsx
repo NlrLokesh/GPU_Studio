@@ -17,14 +17,17 @@ import type {
   Job,
   PrivacyLevel,
   Project,
+  UiMode,
 } from "../types/api";
 
 interface BatchQueuePageProps {
   projects: Project[];
+  uiMode?: UiMode;
   onRefresh: () => Promise<void>;
 }
 
-export function BatchQueuePage({ projects, onRefresh }: BatchQueuePageProps) {
+export function BatchQueuePage({ projects, uiMode = "engineer", onRefresh }: BatchQueuePageProps) {
+  const isSimple = uiMode === "simple";
   // Blender 5.3.0 Fanout state
   const [fanoutProject, setFanoutProject] = useState<string>("3d-blender-studio");
   const [frameCount, setFrameCount] = useState<number>(4);
@@ -188,11 +191,19 @@ export function BatchQueuePage({ projects, onRefresh }: BatchQueuePageProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-white">Parallel Batch Fan-Out & Lane B Workers</h2>
+        <h2 className="text-xl font-bold text-white">
+          {isSimple ? "Batch & Blender Jobs" : "Parallel Batch Fan-Out & Lane B Workers"}
+        </h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          Dispatch concurrent Blender 5.3.0 frame shards via{" "}
-          <code className="text-emerald-300 tabular-mono">POST /v1/fanout</code>, submit
-          non-commercial Kaggle batch kernels, or export ToS-compliant Colab notebooks.
+          {isSimple
+            ? "Render multiple Blender 5.3.0 frames at once, send personal Kaggle training jobs, or export Google Colab notebooks."
+            : (
+              <>
+                Dispatch concurrent Blender 5.3.0 frame shards via{" "}
+                <code className="text-emerald-300 tabular-mono">POST /v1/fanout</code>, submit
+                non-commercial Kaggle batch kernels, or export ToS-compliant Colab notebooks.
+              </>
+            )}
         </p>
       </div>
 

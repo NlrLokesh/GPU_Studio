@@ -39,7 +39,7 @@ except ImportError:
 logger = logging.getLogger("studio_gpu_mcp")
 
 SERVER_NAME = "virtual-gpu-studio"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8787"
 
@@ -467,6 +467,15 @@ class StudioGatewayClient:
     ) -> None:
         resolved_url = (base_url or os.environ.get("GPU_STUDIO_URL") or DEFAULT_GATEWAY_URL).rstrip("/")
         resolved_key = api_key if api_key is not None else os.environ.get("GPU_STUDIO_API_KEY")
+        if resolved_key == "${GPU_STUDIO_API_KEY}":
+            resolved_key = None
+        if not resolved_key:
+            try:
+                from app.core.secrets import SecretStore
+
+                resolved_key = SecretStore().get_secret("ANTIGRAVITY_MCP_API_KEY")
+            except (ImportError, OSError, RuntimeError):
+                resolved_key = None
         self.base_url = resolved_url
         self.api_key = (
             resolved_key.strip() if isinstance(resolved_key, str) and resolved_key.strip() else None
@@ -475,7 +484,7 @@ class StudioGatewayClient:
         self._transport = transport
 
     def _headers(self) -> dict[str, str]:
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": "application/json", "X-MCP-Bridge": "1"}
         if self.api_key:
             headers["X-API-Key"] = self.api_key
         return headers

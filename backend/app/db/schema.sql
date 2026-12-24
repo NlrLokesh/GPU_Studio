@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS studio_settings (
     active_artifact_backend TEXT NOT NULL DEFAULT 'local_cas' CHECK (active_artifact_backend IN ('local_cas', 'b2_private', 'cloudflare_r2')),
     webhook_discord_url_ref TEXT,
     windows_toast_enabled INTEGER NOT NULL DEFAULT 1 CHECK (windows_toast_enabled IN (0, 1)),
+    mcp_bridge_enabled INTEGER NOT NULL DEFAULT 1 CHECK (mcp_bridge_enabled IN (0, 1)),
+    last_mcp_activity_at TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -132,6 +134,9 @@ CREATE TABLE IF NOT EXISTS projects (
     daily_usd_equiv_cap REAL NOT NULL DEFAULT 0.0,
     rpm_limit INTEGER NOT NULL DEFAULT 60,
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    project_type TEXT NOT NULL DEFAULT 'OTHER',
+    local_origin TEXT,
+    is_sample INTEGER NOT NULL DEFAULT 0 CHECK (is_sample IN (0, 1)),
     created_at TEXT NOT NULL
 );
 

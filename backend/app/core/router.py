@@ -223,9 +223,15 @@ class GatewayRouter:
             if existing is not None:
                 return existing
 
-        # 2. Validate project exists
-        if self.repo.get_project(req.project_id) is None:
+        # 2. Validate project exists and is active (connected)
+        project = self.repo.get_project(req.project_id)
+        if project is None:
             raise LookupError(f"Project not found: {req.project_id}")
+        if not project.active:
+            raise PermissionError(
+                f"PROJECT_DISCONNECTED: Website/app '{req.project_id}' "
+                "is currently disconnected in GPU Studio."
+            )
 
         # 3. Pre-check banned tunnels for LANE_B / kaggle / colab payloads
         targets_tunnel_restricted = (
@@ -1183,6 +1189,15 @@ class GatewayRouter:
         return idx, failed_job, 0.0
 
     async def submit_fanout(self, req: FanoutRequest) -> FanoutResponse:
+        project = self.repo.get_project(req.project_id)
+        if project is None:
+            raise LookupError(f"Project not found: {req.project_id}")
+        if not project.active:
+            raise PermissionError(
+                f"PROJECT_DISCONNECTED: Website/app '{req.project_id}' "
+                "is currently disconnected in GPU Studio."
+            )
+
         batch_id = f"bat_{uuid.uuid4().hex[:16]}"
         shard_count = len(req.shards)
         per_shard_sum = sum(float(s.get("estimated_usd_equiv", 0.0) or 0.0) for s in req.shards)

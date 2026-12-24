@@ -40,7 +40,11 @@ class SecretStore:
     ) -> None:
         self.service_name = service_name
         self.use_keyring = use_keyring
-        self._env_overrides: Mapping[str, str] | None = env_overrides
+        self._env_overrides: dict[str, str] | None = (
+            dict(env_overrides) if env_overrides is not None else None
+        )
+        self._memory_secrets: dict[str, str] = {}
+        self._deleted_keys: set[str] = set()
 
     def _read_keyring(self, name: str) -> str | None:
         if not self.use_keyring:
@@ -62,17 +66,26 @@ class SecretStore:
         return val if val else None
 
     def get_secret(self, name: str) -> str | None:
-        """Retrieve secret from OS Credential Manager first, falling back to environment/.env."""
+        """Retrieve secret from OS Credential Manager, session memory, or env/.env."""
+        if name in self._deleted_keys:
+            return None
         val = self._read_keyring(name)
         if val is not None:
             return val
+        mem_val = self._memory_secrets.get(name)
+        if mem_val:
+            return mem_val
         return self._read_env(name)
 
     def has_secret(self, name: str) -> bool:
         return self.get_secret(name) is not None
 
     def set_secret(self, name: str, value: str) -> bool:
-        """Store secret in OS Credential Manager. Returns True if persisted in keyring."""
+        """Store secret in OS Credential Manager (with in-memory session fallback)."""
+        self._deleted_keys.discard(name)
+        self._memory_secrets[name] = value
+        if self._env_overrides is not None:
+            self._env_overrides[name] = value
         if not self.use_keyring:
             return False
         kr = _load_keyring_module()
@@ -85,7 +98,11 @@ class SecretStore:
             return False
 
     def delete_secret(self, name: str) -> bool:
-        """Remove secret from OS Credential Manager if present."""
+        """Remove secret from OS Credential Manager and session memory."""
+        self._memory_secrets.pop(name, None)
+        if self._env_overrides is not None:
+            self._env_overrides.pop(name, None)
+        self._deleted_keys.add(name)
         if not self.use_keyring:
             return False
         kr = _load_keyring_module()

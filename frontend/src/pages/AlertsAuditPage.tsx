@@ -9,20 +9,23 @@ import {
   Settings2,
 } from "lucide-react";
 import { apiClient, ApiError } from "../api/client";
-import type { Alert, AlertSeverity, AuditLog, StudioSettings } from "../types/api";
+import type { Alert, AlertSeverity, AuditLog, StudioSettings, UiMode } from "../types/api";
 import { formatTimestamp, getSeverityBadgeClasses } from "../utils/format";
 
 interface AlertsAuditPageProps {
   studioSettings: StudioSettings | null;
   alerts: Alert[];
+  uiMode?: UiMode;
   onRefresh: () => Promise<void>;
 }
 
 export function AlertsAuditPage({
   studioSettings,
   alerts,
+  uiMode = "engineer",
   onRefresh,
 }: AlertsAuditPageProps) {
+  const isSimple = uiMode === "simple";
   const [ackFilter, setAckFilter] = useState<"all" | "unacked">("all");
   const [severityFilter, setSeverityFilter] = useState<"ALL" | AlertSeverity>("ALL");
   const [ackingId, setAckingId] = useState<string | null>(null);
@@ -133,10 +136,18 @@ export function AlertsAuditPage({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-white">Alerts, Audit Timeline &amp; Watchdog</h2>
+        <h2 className="text-xl font-bold text-white">
+          {isSimple ? "Alerts & Safety Log" : "Alerts, Audit Timeline & Watchdog"}
+        </h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          Real-time alert acknowledgment, tamper-evident SQLite audit log, Windows Toast toggle,
-          and optional Discord webhook <code className="tabular-mono">env:VAR_NAME</code> reference.
+          {isSimple
+            ? "Safety alerts, desktop notification settings, and a full history of every connect/disconnect and protection event."
+            : (
+              <>
+                Real-time alert acknowledgment, tamper-evident SQLite audit log, Windows Toast toggle,
+                and optional Discord webhook <code className="tabular-mono">env:VAR_NAME</code> reference.
+              </>
+            )}
         </p>
       </div>
 

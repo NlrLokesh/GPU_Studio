@@ -3,20 +3,29 @@ import {
   Box,
   Cpu,
   Flame,
+  Radio,
   RefreshCw,
   ShieldCheck,
   Snowflake,
   Unlock,
 } from "lucide-react";
-import type { HealthResponse, StudioSettings } from "../types/api";
+import type {
+  HealthResponse,
+  LiveSummaryResponse,
+  StudioSettings,
+  UiMode,
+} from "../types/api";
 import type { WsStatus } from "../hooks/useTelemetry";
 
 interface HeaderBarProps {
   health: HealthResponse | null;
   studioSettings: StudioSettings | null;
+  liveSummary: LiveSummaryResponse | null;
   wsStatus: WsStatus;
+  uiMode: UiMode;
   busyKillSwitch: boolean;
   refreshing: boolean;
+  onChangeUiMode: (mode: UiMode) => void;
   onToggleKillSwitch: () => void;
   onManualRefresh: () => void;
 }
@@ -24,13 +33,18 @@ interface HeaderBarProps {
 export function HeaderBar({
   health,
   studioSettings,
+  liveSummary,
   wsStatus,
+  uiMode,
   busyKillSwitch,
   refreshing,
+  onChangeUiMode,
   onToggleKillSwitch,
   onManualRefresh,
 }: HeaderBarProps) {
+  const isSimple = uiMode === "simple";
   const killSwitchEngaged = Boolean(studioSettings?.global_kill_switch);
+  const activeGpu = liveSummary?.active_gpu_right_now;
 
   const wsPillClass =
     wsStatus === "CONNECTED"
@@ -46,11 +60,28 @@ export function HeaderBar({
         ? "bg-amber-400 animate-ping"
         : "bg-rose-500";
 
+  const livePillClass =
+    activeGpu?.status === "BUSY"
+      ? "border-emerald-400/55 bg-emerald-500/20 text-emerald-100"
+      : activeGpu?.status === "FROZEN"
+        ? "border-rose-500/50 bg-rose-500/20 text-rose-100"
+        : "border-sky-500/40 bg-sky-500/10 text-sky-200";
+
+  const livePillText = !activeGpu
+    ? isSimple
+      ? "READY"
+      : "IDLE"
+    : activeGpu.status === "BUSY"
+      ? `RUNNING: ${activeGpu.display_name}`
+      : activeGpu.status === "FROZEN"
+        ? "FROZEN"
+        : `READY: ${activeGpu.display_name}`;
+
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070b10]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-3">
         {/* Left: Brand & telemetry pills */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/15 shadow-[0_0_24px_rgba(16,185,129,0.2)]">
               <Cpu className="h-5 w-5 text-emerald-400" />
@@ -61,16 +92,29 @@ export function HeaderBar({
                   Virtual GPU Studio
                 </h1>
                 <span className="rounded-md border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-mono">
-                  v{health?.version ?? "1.0.0"}
+                  v{health?.version ?? "1.1.0"}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Free-Tier-Only Compute Gateway · $0.00 Guaranteed Control Plane
+                {isSimple
+                  ? "100% Free GPU Control Center · $0.00 Spent"
+                  : "Free-Tier-Only Compute Gateway · $0.00 Guaranteed Control Plane"}
               </p>
             </div>
           </div>
 
           <div className="hidden h-6 w-px bg-slate-800 md:block" />
+
+          {/* Compact Live GPU Right Now Pill */}
+          <div
+            data-testid="header-live-pill"
+            className={`inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-full border px-2.5 py-1 text-[11px] font-semibold ${livePillClass}`}
+          >
+            <Radio
+              className={`h-3 w-3 shrink-0 ${activeGpu?.status === "BUSY" ? "animate-pulse text-emerald-300" : ""}`}
+            />
+            <span className="truncate">{livePillText}</span>
+          </div>
 
           {/* Live WebSocket Status Pill */}
           <div
@@ -90,7 +134,7 @@ export function HeaderBar({
                 ? `Detected: ${health.blender_executable}`
                 : "Blender 5.3.0 executable not detected on PATH"
             }
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-mono ${
+            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-mono 2xl:inline-flex ${
               health?.blender_53_detected
                 ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
                 : "border-slate-700 bg-slate-900/70 text-slate-400"
@@ -105,7 +149,7 @@ export function HeaderBar({
           {/* Strict Mode Indicator */}
           {studioSettings && (
             <div
-              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-mono xl:inline-flex ${
+              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold xl:inline-flex ${
                 studioSettings.strict_no_card_mode
                   ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                   : "border-amber-500/40 bg-amber-500/15 text-amber-200"
@@ -113,14 +157,54 @@ export function HeaderBar({
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               <span>
-                {studioSettings.strict_no_card_mode ? "STRICT NO-CARD" : "BUCKET 2 UNLOCKED"}
+                {isSimple
+                  ? studioSettings.strict_no_card_mode
+                    ? "No-Card Free Mode (ON — $0 Safe)"
+                    : "Card Tiers Unlocked"
+                  : studioSettings.strict_no_card_mode
+                    ? "STRICT NO-CARD"
+                    : "BUCKET 2 UNLOCKED"}
               </span>
             </div>
           )}
         </div>
 
-        {/* Right: Refresh + Emergency Freeze Kill Switch */}
-        <div className="flex items-center gap-2.5">
+        {/* Right: Simple/Engineer Toggle + Refresh + Emergency Freeze Kill Switch */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-testid="ui-mode-toggle"
+            role="group"
+            aria-label="Interface Complexity Mode"
+            className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/90 p-0.5 text-[11px] font-semibold"
+          >
+            <button
+              type="button"
+              data-testid="ui-mode-simple"
+              aria-pressed={isSimple}
+              onClick={() => onChangeUiMode("simple")}
+              className={`rounded-md px-2.5 py-1 transition ${
+                isSimple
+                  ? "bg-emerald-500/20 text-emerald-200 shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Simple View
+            </button>
+            <button
+              type="button"
+              data-testid="ui-mode-engineer"
+              aria-pressed={!isSimple}
+              onClick={() => onChangeUiMode("engineer")}
+              className={`rounded-md px-2.5 py-1 transition ${
+                !isSimple
+                  ? "bg-sky-500/20 text-sky-200 shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Engineer View
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onManualRefresh}
@@ -129,7 +213,7 @@ export function HeaderBar({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/40 hover:text-emerald-200 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-emerald-400" : ""}`} />
-            <span className="hidden sm:inline">Sync</span>
+            <span className="hidden sm:inline">{isSimple ? "Refresh" : "Sync"}</span>
           </button>
 
           <button
@@ -146,7 +230,15 @@ export function HeaderBar({
             {killSwitchEngaged ? (
               <>
                 <Unlock className="h-4 w-4 text-amber-300" />
-                <span>{busyKillSwitch ? "RELEASING..." : "RELEASE CLOUD FREEZE"}</span>
+                <span>
+                  {busyKillSwitch
+                    ? isSimple
+                      ? "RESUMING..."
+                      : "RELEASING..."
+                    : isSimple
+                      ? "RESUME CLOUD GPUS"
+                      : "RELEASE CLOUD FREEZE"}
+                </span>
               </>
             ) : (
               <>
@@ -156,7 +248,13 @@ export function HeaderBar({
                   <Snowflake className="h-4 w-4" />
                 )}
                 <span>
-                  {busyKillSwitch ? "FREEZING..." : "EMERGENCY FREEZE ALL CLOUD GPUS"}
+                  {busyKillSwitch
+                    ? isSimple
+                      ? "STOPPING..."
+                      : "FREEZING..."
+                    : isSimple
+                      ? "STOP ALL CLOUD GPUS"
+                      : "EMERGENCY FREEZE ALL CLOUD GPUS"}
                 </span>
               </>
             )}

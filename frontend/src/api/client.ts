@@ -9,14 +9,26 @@ import type {
   HealthResponse,
   Job,
   JobSubmitRequest,
+  LiveSummaryResponse,
   McpConfigResponse,
+  McpInstallResponse,
   McpSelfTestRequest,
   McpSelfTestResponse,
+  McpStatusResponse,
+  McpUninstallResponse,
   Project,
+  ProjectCreatedResponse,
+  ProjectCreateRequest,
   ProjectKey,
   ProjectKeyCreated,
   ProjectKeyCreateRequest,
+  ProjectUpdateRequest,
   Provider,
+  ProviderConnectionInfo,
+  ProviderConnectRequest,
+  ProviderConnectResponse,
+  ProviderDisconnectRequest,
+  ProviderDisconnectResponse,
   ProviderSettingsUpdateRequest,
   RecalibrateRequest,
   RecalibrateResponse,
@@ -82,9 +94,13 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
-  // Health
+  // Health & Live Summary
   getHealth(): Promise<HealthResponse> {
     return requestJson<HealthResponse>("/v1/health");
+  },
+
+  getLiveSummary(): Promise<LiveSummaryResponse> {
+    return requestJson<LiveSummaryResponse>("/v1/live-summary");
   },
 
   // Studio Settings & Kill Switch
@@ -117,6 +133,38 @@ export const apiClient = {
   // Providers
   listProviders(): Promise<Provider[]> {
     return requestJson<Provider[]>("/v1/providers");
+  },
+
+  getProviderConnection(providerId: string): Promise<ProviderConnectionInfo> {
+    return requestJson<ProviderConnectionInfo>(
+      `/v1/providers/${encodeURIComponent(providerId)}/connection`
+    );
+  },
+
+  connectProvider(
+    providerId: string,
+    body: ProviderConnectRequest
+  ): Promise<ProviderConnectResponse> {
+    return requestJson<ProviderConnectResponse>(
+      `/v1/providers/${encodeURIComponent(providerId)}/connect`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    );
+  },
+
+  disconnectProvider(
+    providerId: string,
+    body?: ProviderDisconnectRequest
+  ): Promise<ProviderDisconnectResponse> {
+    return requestJson<ProviderDisconnectResponse>(
+      `/v1/providers/${encodeURIComponent(providerId)}/disconnect`,
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      }
+    );
   },
 
   updateProviderSettings(
@@ -234,6 +282,27 @@ export const apiClient = {
     return requestJson<Project[]>("/v1/projects");
   },
 
+  createProject(body: ProjectCreateRequest): Promise<ProjectCreatedResponse> {
+    return requestJson<ProjectCreatedResponse>("/v1/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
+
+  updateProject(projectId: string, body: ProjectUpdateRequest): Promise<Project> {
+    return requestJson<Project>(`/v1/projects/${encodeURIComponent(projectId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
+
+  deleteProject(projectId: string): Promise<{ project_id: string; deleted: boolean }> {
+    return requestJson<{ project_id: string; deleted: boolean }>(
+      `/v1/projects/${encodeURIComponent(projectId)}`,
+      { method: "DELETE" }
+    );
+  },
+
   listProjectKeys(projectId: string): Promise<ProjectKey[]> {
     return requestJson<ProjectKey[]>(
       `/v1/projects/${encodeURIComponent(projectId)}/keys`
@@ -284,6 +353,31 @@ export const apiClient = {
   // MCP Connector
   getMcpConfig(): Promise<McpConfigResponse> {
     return requestJson<McpConfigResponse>("/v1/mcp/config");
+  },
+
+  getMcpStatus(): Promise<McpStatusResponse> {
+    return requestJson<McpStatusResponse>("/v1/mcp/status");
+  },
+
+  toggleMcpBridge(enabled: boolean): Promise<McpStatusResponse> {
+    return requestJson<McpStatusResponse>("/v1/mcp/toggle", {
+      method: "POST",
+      body: JSON.stringify({ enabled, actor: "founder" }),
+    });
+  },
+
+  installMcp(runSelfTest = true): Promise<McpInstallResponse> {
+    return requestJson<McpInstallResponse>("/v1/mcp/install", {
+      method: "POST",
+      body: JSON.stringify({ run_self_test: runSelfTest, actor: "founder" }),
+    });
+  },
+
+  uninstallMcp(): Promise<McpUninstallResponse> {
+    return requestJson<McpUninstallResponse>("/v1/mcp/uninstall", {
+      method: "POST",
+      body: JSON.stringify({ actor: "founder" }),
+    });
   },
 
   runMcpSelfTest(body?: McpSelfTestRequest): Promise<McpSelfTestResponse> {

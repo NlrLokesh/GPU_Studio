@@ -33,6 +33,7 @@ def update_studio_settings(
         webhook_discord_url_ref=body.webhook_discord_url_ref,
         update_webhook_ref=update_webhook_ref,
         windows_toast_enabled=body.windows_toast_enabled,
+        mcp_bridge_enabled=body.mcp_bridge_enabled,
     )
     audit_detail = body.model_dump(exclude_none=True)
     if "webhook_discord_url_ref" in audit_detail:

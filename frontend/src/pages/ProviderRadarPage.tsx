@@ -4,18 +4,28 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  KeyRound,
   Lock,
   Power,
   RotateCcw,
   Scale,
   ShieldBan,
   ShieldCheck,
+  Unplug,
   ZapOff,
 } from "lucide-react";
 import { apiClient, ApiError } from "../api/client";
+import { ConnectProviderModal } from "../components/ConnectProviderModal";
+import { DisconnectProviderModal } from "../components/DisconnectProviderModal";
 import { ProvenanceBadge } from "../components/ProvenanceBadge";
 import { RecalibrateModal } from "../components/RecalibrateModal";
-import type { Provider, QuotaBucket, StudioSettings } from "../types/api";
+import type {
+  LiveSummaryResponse,
+  Provider,
+  QuotaBucket,
+  StudioSettings,
+  UiMode,
+} from "../types/api";
 import {
   formatQuotaValue,
   formatTimestamp,
@@ -27,18 +37,29 @@ import {
 interface ProviderRadarPageProps {
   studioSettings: StudioSettings | null;
   providers: Provider[];
+  liveSummary: LiveSummaryResponse | null;
+  uiMode: UiMode;
   onRefresh: () => Promise<void>;
 }
+
+const KEYLESS_PROVIDERS = new Set(["local_cpu", "local_cas", "colab"]);
 
 export function ProviderRadarPage({
   studioSettings,
   providers,
+  liveSummary,
+  uiMode,
   onRefresh,
 }: ProviderRadarPageProps) {
+  const isSimple = uiMode === "simple";
   const [recalTarget, setRecalTarget] = useState<{
     provider: Provider;
     quota: QuotaBucket;
   } | null>(null);
+  const [connectTarget, setConnectTarget] = useState<Provider | null>(null);
+  const [disconnectTarget, setDisconnectTarget] = useState<Provider | null>(null);
+  const [credsOverride, setCredsOverride] = useState<Record<string, boolean>>({});
+  const [advancedOpenIds, setAdvancedOpenIds] = useState<Record<string, boolean>>({});
   const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
   const [providerErrors, setProviderErrors] = useState<Record<string, string>>({});
   const [watchlistOpen, setWatchlistOpen] = useState<boolean>(false);
@@ -46,6 +67,17 @@ export function ProviderRadarPage({
   const bucket1 = providers.filter((p) => p.bucket === "ZERO_CARD");
   const bucket2 = providers.filter((p) => p.bucket === "CARD_VERIFIED");
   const watchlist = providers.filter((p) => p.bucket === "SUNSET_WATCHLIST");
+
+  const credsByLive = new Map<string, boolean>();
+  for (const item of liveSummary?.connected_gpu_providers ?? []) {
+    credsByLive.set(item.provider_id, item.credentials_configured);
+  }
+
+  const isCredsConfigured = (providerId: string): boolean => {
+    if (providerId in credsOverride) return credsOverride[providerId];
+    if (KEYLESS_PROVIDERS.has(providerId)) return true;
+    return credsByLive.get(providerId) ?? false;
+  };
 
   const setError = (providerId: string, message: string | null) => {
     setProviderErrors((prev) => {
@@ -139,6 +171,35 @@ export function ProviderRadarPage({
     }
   };
 
+  const renderConnectionPill = (provider: Provider, isBeamLocked: boolean, configured: boolean) => {
+    let label = "Connected";
+    let cls = "border-emerald-500/40 bg-emerald-500/15 text-emerald-200";
+    if (isBeamLocked) {
+      label = "Locked (Paid Plan)";
+      cls = "border-rose-500/45 bg-rose-500/15 text-rose-200";
+    } else if (
+      provider.breaker.state === "SOFT_CAP_LOCKED" ||
+      provider.breaker.state === "EXHAUSTED_STOPPED"
+    ) {
+      label = "Stopped at Free Limit";
+      cls = "border-amber-500/45 bg-amber-500/15 text-amber-200";
+    } else if (!configured) {
+      label = "Not Connected";
+      cls = "border-slate-700 bg-slate-900 text-slate-400";
+    } else if (!provider.settings.enabled) {
+      label = "Paused";
+      cls = "border-amber-500/35 bg-amber-500/10 text-amber-200";
+    }
+    return (
+      <span
+        data-testid={`provider-conn-status-${provider.provider_id}`}
+        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${cls}`}
+      >
+        {label}
+      </span>
+    );
+  };
+
   const renderProviderCard = (provider: Provider) => {
     const isBeamLocked =
       provider.provider_id === "beam" ||
@@ -146,7 +207,10 @@ export function ProviderRadarPage({
       provider.breaker.last_error_code === "PAID_GATED_DISABLED";
     const isBusy = busyProviderId === provider.provider_id;
     const tripped = isTrippedBreakerState(provider.breaker.state);
+    const configured = isCredsConfigured(provider.provider_id);
+    const showDisconnect = !isBeamLocked && provider.provider_id !== "local_cpu";
     const errorMsg = providerErrors[provider.provider_id];
+    const showAdvanced = !isSimple || Boolean(advancedOpenIds[provider.provider_id]);
 
     return (
       <article
@@ -186,11 +250,17 @@ export function ProviderRadarPage({
                       : "border-amber-500/40 bg-amber-500/10 text-amber-200"
                   }`}
                 >
-                  {provider.bucket}
+                  {isSimple
+                    ? provider.bucket === "ZERO_CARD"
+                      ? "Zero Card Needed"
+                      : "Card-Verified Tier"
+                    : provider.bucket}
                 </span>
-                <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">
-                  {provider.lane}
-                </span>
+                {!isSimple && (
+                  <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                    {provider.lane}
+                  </span>
+                )}
                 {provider.max_vram_gb > 0 && (
                   <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-200">
                     {provider.max_vram_gb} GB VRAM
@@ -203,7 +273,13 @@ export function ProviderRadarPage({
                       : "border-rose-500/35 bg-rose-500/10 text-rose-200"
                   }`}
                 >
-                  {provider.supports_commercial ? "COMMERCIAL OK" : "NON-COMMERCIAL ONLY"}
+                  {isSimple
+                    ? provider.supports_commercial
+                      ? "Business OK"
+                      : "Personal Only"
+                    : provider.supports_commercial
+                      ? "COMMERCIAL OK"
+                      : "NON-COMMERCIAL ONLY"}
                 </span>
                 <span
                   className={`rounded border px-1.5 py-0.5 ${
@@ -212,18 +288,29 @@ export function ProviderRadarPage({
                       : "border-amber-500/35 bg-amber-500/10 text-amber-200"
                   }`}
                 >
-                  {provider.allows_private_data ? "PRIVATE OK" : "PUBLIC DATA ONLY"}
+                  {isSimple
+                    ? provider.allows_private_data
+                      ? "Private OK"
+                      : "Public Only"
+                    : provider.allows_private_data
+                      ? "PRIVATE OK"
+                      : "PUBLIC DATA ONLY"}
                 </span>
               </div>
             </div>
 
-            <span
-              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold tabular-mono ${getBreakerBadgeClasses(
-                provider.breaker.state
-              )}`}
-            >
-              {provider.breaker.state}
-            </span>
+            <div className="flex flex-col items-end gap-1">
+              {renderConnectionPill(provider, isBeamLocked, configured)}
+              {!isSimple && (
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-mono ${getBreakerBadgeClasses(
+                    provider.breaker.state
+                  )}`}
+                >
+                  {provider.breaker.state}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Beam Permanent Lock Banner */}
@@ -255,7 +342,7 @@ export function ProviderRadarPage({
             {provider.quotas.length === 0 ? (
               <div className="flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-950/60 px-3 py-2.5 text-[11px] text-slate-400">
                 <span>Local / Unmetered Fallback Capacity</span>
-                <ProvenanceBadge badge={provider.data_source_badge} />
+                <ProvenanceBadge badge={provider.data_source_badge} uiMode={uiMode} />
               </div>
             ) : (
               provider.quotas.map((quota) => {
@@ -278,6 +365,7 @@ export function ProviderRadarPage({
                         badge={quota.provenance_badge}
                         verifiedAt={quota.operator_verified_at}
                         liveUpdatedAt={quota.live_api_updated_at}
+                        uiMode={uiMode}
                       />
                     </div>
 
@@ -328,6 +416,32 @@ export function ProviderRadarPage({
 
         {/* Footer Controls */}
         <div className="mt-4 space-y-2.5 border-t border-slate-800/80 pt-3">
+          {/* Primary 1-Click Connect / Disconnect buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid={`connect-provider-btn-${provider.provider_id}`}
+              disabled={isBeamLocked}
+              onClick={() => setConnectTarget(provider)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{configured && provider.provider_id !== "local_cpu" ? "Update Key / Test" : "Connect Account"}</span>
+            </button>
+
+            {showDisconnect && (
+              <button
+                type="button"
+                data-testid={`disconnect-provider-btn-${provider.provider_id}`}
+                onClick={() => setDisconnectTarget(provider)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+              >
+                <Unplug className="h-3.5 w-3.5" />
+                <span>Disconnect</span>
+              </button>
+            )}
+          </div>
+
           {provider.bucket === "CARD_VERIFIED" && (
             <label
               className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] ${
@@ -359,47 +473,72 @@ export function ProviderRadarPage({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Collapsible Advanced Controls in Simple View, always shown in Engineer View */}
+          {isSimple && (
             <button
               type="button"
-              disabled={isBeamLocked || isBusy}
-              onClick={() => handleToggleEnabled(provider)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                provider.settings.enabled
-                  ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                  : "border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40"
-              }`}
+              onClick={() =>
+                setAdvancedOpenIds((prev) => ({
+                  ...prev,
+                  [provider.provider_id]: !prev[provider.provider_id],
+                }))
+              }
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200"
             >
-              <Power className="h-3.5 w-3.5" />
-              <span>{provider.settings.enabled ? "Enabled (Click to Disable)" : "Enable Provider"}</span>
+              {showAdvanced ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              <span>Advanced Controls</span>
             </button>
+          )}
 
-            <div className="flex items-center gap-1.5">
-              {!isBeamLocked && !tripped && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => handleManualTrip(provider)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-45"
-                >
-                  <ZapOff className="h-3.5 w-3.5" />
-                  <span>Trip Breaker</span>
-                </button>
-              )}
+          {showAdvanced && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isBeamLocked || isBusy}
+                onClick={() => handleToggleEnabled(provider)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  provider.settings.enabled
+                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                    : "border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-500/40"
+                }`}
+              >
+                <Power className="h-3.5 w-3.5" />
+                <span>
+                  {provider.settings.enabled ? "Enabled (Click to Disable)" : "Enable Provider"}
+                </span>
+              </button>
 
-              {!isBeamLocked && tripped && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => handleFounderReset(provider)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-45"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Founder-Confirmed Reset</span>
-                </button>
-              )}
+              <div className="flex items-center gap-1.5">
+                {!isBeamLocked && !tripped && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleManualTrip(provider)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-45"
+                  >
+                    <ZapOff className="h-3.5 w-3.5" />
+                    <span>Trip Breaker</span>
+                  </button>
+                )}
+
+                {!isBeamLocked && tripped && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleFounderReset(provider)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-45"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Founder-Confirmed Reset</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </article>
     );
@@ -410,16 +549,23 @@ export function ProviderRadarPage({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-white">Provider Radar & Hard Limits</h2>
+          <h2 className="text-xl font-bold text-white">
+            {isSimple ? "Free GPU Accounts" : "Provider Radar & Hard Limits"}
+          </h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Every meter carries an anti-hallucination provenance badge. Recalibrate directly from
-            official portals or trip/reset circuit breakers in real time.
+            {isSimple
+              ? "Connect free accounts in 1 click without editing .env files. Keys are saved securely in Windows Credential Manager."
+              : "Every meter carries an anti-hallucination provenance badge. Recalibrate directly from official portals or trip/reset circuit breakers in real time."}
           </p>
         </div>
         {studioSettings?.strict_no_card_mode && (
           <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            <span>STRICT_NO_CARD_MODE is ON — Bucket 2 activations blocked by backend</span>
+            <span>
+              {isSimple
+                ? "No-Card Free Mode (ON — $0 Safe)"
+                : "STRICT_NO_CARD_MODE is ON — Bucket 2 activations blocked by backend"}
+            </span>
           </div>
         )}
       </div>
@@ -429,7 +575,9 @@ export function ProviderRadarPage({
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
           <h3 className="text-sm font-bold uppercase tracking-wider text-emerald-300">
-            Bucket 1 — ZERO_CARD ({bucket1.length} providers)
+            {isSimple
+              ? `Zero-Card Free Accounts (${bucket1.length})`
+              : `Bucket 1 — ZERO_CARD (${bucket1.length} providers)`}
           </h3>
         </div>
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -442,7 +590,9 @@ export function ProviderRadarPage({
         <div className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
           <h3 className="text-sm font-bold uppercase tracking-wider text-amber-300">
-            Bucket 2 — CARD_VERIFIED ({bucket2.length} providers)
+            {isSimple
+              ? `Card-Verified Free Tiers (${bucket2.length})`
+              : `Bucket 2 — CARD_VERIFIED (${bucket2.length} providers)`}
           </h3>
         </div>
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -503,6 +653,34 @@ export function ProviderRadarPage({
           quota={recalTarget.quota}
           onClose={() => setRecalTarget(null)}
           onSuccess={onRefresh}
+        />
+      )}
+
+      {connectTarget && (
+        <ConnectProviderModal
+          provider={connectTarget}
+          onClose={() => setConnectTarget(null)}
+          onSuccess={async (res) => {
+            setCredsOverride((prev) => ({
+              ...prev,
+              [res.provider.provider_id]: res.connection.credentials_configured,
+            }));
+            await onRefresh();
+          }}
+        />
+      )}
+
+      {disconnectTarget && (
+        <DisconnectProviderModal
+          provider={disconnectTarget}
+          onClose={() => setDisconnectTarget(null)}
+          onSuccess={async (res) => {
+            setCredsOverride((prev) => ({
+              ...prev,
+              [res.provider.provider_id]: res.connection.credentials_configured,
+            }));
+            await onRefresh();
+          }}
         />
       )}
     </div>

@@ -1,3 +1,7 @@
+export type UiMode = "simple" | "engineer";
+
+export type ProjectType = "WEBSITE" | "VOICE_APP" | "BLENDER_3D" | "AI_BOT" | "OTHER";
+
 export type BucketType = "ZERO_CARD" | "CARD_VERIFIED" | "SUNSET_WATCHLIST";
 
 export type ProvenanceBadge =
@@ -55,7 +59,8 @@ export type TelemetryEventType =
   | "JOB_UPDATE"
   | "FAILOVER_TRIGGERED"
   | "ALERT_FIRED"
-  | "KILL_SWITCH_CHANGED";
+  | "KILL_SWITCH_CHANGED"
+  | "MCP_STATUS_CHANGED";
 
 export type ChaosFaultType =
   | "SIMULATE_MODAL_27_CAP"
@@ -91,6 +96,8 @@ export interface StudioSettings {
   active_artifact_backend: ArtifactBackend;
   webhook_discord_url_ref: string | null;
   windows_toast_enabled: boolean;
+  mcp_bridge_enabled: boolean;
+  last_mcp_activity_at: string | null;
   updated_at: string;
 }
 
@@ -99,6 +106,7 @@ export interface StudioSettingsUpdateRequest {
   active_artifact_backend?: ArtifactBackend;
   webhook_discord_url_ref?: string | null;
   windows_toast_enabled?: boolean;
+  mcp_bridge_enabled?: boolean;
   actor?: string;
 }
 
@@ -331,8 +339,171 @@ export interface Project {
   daily_usd_equiv_cap: number;
   rpm_limit: number;
   active: boolean;
+  project_type: ProjectType;
+  local_origin: string | null;
+  is_sample: boolean;
   created_at: string;
   active_key_count: number;
+}
+
+export interface ProjectCreateRequest {
+  name: string;
+  project_type?: ProjectType;
+  is_commercial?: boolean;
+  has_private_data?: boolean;
+  local_origin?: string | null;
+  daily_usd_equiv_cap?: number;
+  rpm_limit?: number;
+  key_label?: string;
+}
+
+export interface ProjectUpdateRequest {
+  name?: string;
+  project_type?: ProjectType;
+  is_commercial?: boolean;
+  has_private_data?: boolean;
+  default_commercial?: boolean;
+  default_privacy?: PrivacyLevel;
+  active?: boolean;
+  local_origin?: string | null;
+  daily_usd_equiv_cap?: number;
+  rpm_limit?: number;
+}
+
+export interface ProjectCreatedResponse {
+  project: Project;
+  api_key: ProjectKeyCreated;
+}
+
+export interface ProviderConnectionField {
+  key: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+  configured: boolean;
+  placeholder: string;
+}
+
+export interface ProviderConnectionInfo {
+  provider_id: string;
+  credentials_configured: boolean;
+  required_fields: ProviderConnectionField[];
+  signup_url: string | null;
+  plain_english_guide: string;
+  is_locked_paid: boolean;
+  connection_status: string;
+}
+
+export interface ProviderConnectRequest {
+  credentials: Record<string, string>;
+  portal_spend_limit_confirmed?: boolean | null;
+  test_connection?: boolean;
+  actor?: string;
+}
+
+export interface ProviderConnectResponse {
+  provider: Provider;
+  connection: ProviderConnectionInfo;
+  probe_status: string;
+  probe_message: string;
+  warning: string | null;
+}
+
+export interface ProviderDisconnectRequest {
+  clear_credentials?: boolean;
+  actor?: string;
+}
+
+export interface ProviderDisconnectResponse {
+  provider: Provider;
+  connection: ProviderConnectionInfo;
+}
+
+export interface McpStatusResponse {
+  installed_in_antigravity: boolean;
+  bridge_paused: boolean;
+  mcp_bridge_enabled: boolean;
+  config_path: string;
+  other_servers_count: number;
+  server_name: string;
+  last_mcp_activity_at: string | null;
+}
+
+export interface McpInstallResponse extends McpStatusResponse {
+  backup_path: string | null;
+  self_test: McpSelfTestResponse | null;
+}
+
+export interface McpUninstallResponse extends McpStatusResponse {
+  backup_path: string | null;
+  removed: boolean;
+}
+
+export interface LiveActiveJob {
+  job_id: string;
+  project_id: string;
+  project_name: string;
+  task_type: string;
+  status: string;
+  provider_id: string;
+  provider_display_name: string;
+  elapsed_seconds: number;
+}
+
+export interface LiveActiveGpu {
+  status: "BUSY" | "READY" | "FROZEN";
+  provider_id: string;
+  display_name: string;
+  task_type: string | null;
+  job_id: string | null;
+  elapsed_seconds: number;
+  backup_chain: Array<{ provider_id: string; display_name: string }>;
+}
+
+export interface LiveConnectedProvider {
+  provider_id: string;
+  display_name: string;
+  bucket: BucketType;
+  lane: string;
+  credentials_configured: boolean;
+  enabled: boolean;
+  state: BreakerState;
+  locked_reason: string | null;
+  connected: boolean;
+  priority_weight: number;
+}
+
+export interface LiveAntigravityBridge {
+  installed_in_config: boolean;
+  mcp_paused: boolean;
+  mcp_bridge_enabled: boolean;
+  config_path: string;
+  last_seen_at: string | null;
+}
+
+export interface LiveConnectedApp {
+  project_id: string;
+  name: string;
+  project_type: ProjectType;
+  active: boolean;
+  is_sample: boolean;
+  local_origin: string | null;
+  default_commercial: boolean;
+  default_privacy: PrivacyLevel;
+  active_key_count: number;
+}
+
+export interface LiveSummaryResponse {
+  active_jobs: LiveActiveJob[];
+  active_gpu_right_now: LiveActiveGpu;
+  connected_gpu_providers: LiveConnectedProvider[];
+  connected_gpu_count: number;
+  antigravity_bridge: LiveAntigravityBridge;
+  connected_apps: {
+    connected_count: number;
+    paused_count: number;
+    apps: LiveConnectedApp[];
+  };
 }
 
 export interface ProjectKey {

@@ -62,7 +62,7 @@ describe("GpuStudioClient (zero-dependency native fetch)", () => {
       if (url.endsWith("/v1/health")) {
         return jsonResponse({
           status: "ok",
-          version: "1.0.0",
+          version: "1.1.0",
           strict_no_card_mode: true,
           global_kill_switch: false,
           active_providers_count: 3,

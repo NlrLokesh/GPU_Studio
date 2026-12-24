@@ -13,6 +13,7 @@ import type {
   Provider,
   QuotaBucket,
   StudioSettings,
+  UiMode,
   VaultObject,
   VaultPruneResponse,
 } from "../types/api";
@@ -27,6 +28,7 @@ interface ArtifactVaultPageProps {
   studioSettings: StudioSettings | null;
   providers: Provider[];
   vaultObjects: VaultObject[];
+  uiMode?: UiMode;
   onRefresh: () => Promise<void>;
 }
 
@@ -60,8 +62,10 @@ export function ArtifactVaultPage({
   studioSettings,
   providers,
   vaultObjects,
+  uiMode = "engineer",
   onRefresh,
 }: ArtifactVaultPageProps) {
+  const isSimple = uiMode === "simple";
   const [savingBackend, setSavingBackend] = useState<boolean>(false);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<"all" | "pinned" | "ttl">("all");
@@ -132,6 +136,7 @@ export function ArtifactVaultPage({
             badge={quota?.provenance_badge ?? "LOCAL_ESTIMATE"}
             verifiedAt={quota?.operator_verified_at}
             liveUpdatedAt={quota?.live_api_updated_at}
+            uiMode={uiMode}
             compact
           />
         </div>
@@ -170,10 +175,18 @@ export function ArtifactVaultPage({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-white">Shared Artifact Vault & Free-Tier Caps</h2>
+        <h2 className="text-xl font-bold text-white">
+          {isSimple ? "File Storage" : "Shared Artifact Vault & Free-Tier Caps"}
+        </h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          SHA-256 content-addressable storage with zero public <code className="tabular-mono">*.r2.dev</code>{" "}
-          exposure and hard free-tier soft-stop caps.
+          {isSimple
+            ? "Where your saved models and rendered outputs live, with automatic free-tier safety caps and 1-click cleanup."
+            : (
+              <>
+                SHA-256 content-addressable storage with zero public <code className="tabular-mono">*.r2.dev</code>{" "}
+                exposure and hard free-tier soft-stop caps.
+              </>
+            )}
         </p>
       </div>
 

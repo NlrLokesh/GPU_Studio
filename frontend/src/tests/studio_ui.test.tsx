@@ -12,11 +12,17 @@ import type {
   HealthResponse,
   Job,
   JobSubmitRequest,
+  LiveSummaryResponse,
   McpConfigResponse,
   McpSelfTestResponse,
+  McpStatusResponse,
   Project,
+  ProjectCreateRequest,
   ProjectKey,
+  ProjectUpdateRequest,
   Provider,
+  ProviderConnectRequest,
+  ProviderDisconnectRequest,
   RecalibrateRequest,
   StudioSettings,
   TripOrResetBreakerRequest,
@@ -44,6 +50,8 @@ interface MockBackendState {
   chaosFaults: ChaosInjectRequest[];
   mcpConfig: McpConfigResponse;
   mcpSelfTest: McpSelfTestResponse;
+  mcpStatus: McpStatusResponse;
+  providerCreds: Record<string, boolean>;
   calls: RecordedCall[];
 }
 
@@ -52,7 +60,7 @@ function makeDefaultBackendState(): MockBackendState {
   return {
     health: {
       status: "ok",
-      version: "1.0.0",
+      version: "1.1.0",
       db_journal_mode: "wal",
       blender_53_detected: true,
       blender_executable: "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe",
@@ -66,6 +74,8 @@ function makeDefaultBackendState(): MockBackendState {
       active_artifact_backend: "local_cas",
       webhook_discord_url_ref: null,
       windows_toast_enabled: true,
+      mcp_bridge_enabled: true,
+      last_mcp_activity_at: null,
       updated_at: nowIso,
     },
     providers: [
@@ -705,6 +715,9 @@ function makeDefaultBackendState(): MockBackendState {
         daily_usd_equiv_cap: 2.0,
         rpm_limit: 60,
         active: true,
+        project_type: "VOICE_APP",
+        local_origin: null,
+        is_sample: true,
         created_at: nowIso,
         active_key_count: 1,
       },
@@ -716,6 +729,9 @@ function makeDefaultBackendState(): MockBackendState {
         daily_usd_equiv_cap: 5.0,
         rpm_limit: 60,
         active: true,
+        project_type: "BLENDER_3D",
+        local_origin: null,
+        is_sample: true,
         created_at: nowIso,
         active_key_count: 0,
       },
@@ -727,6 +743,9 @@ function makeDefaultBackendState(): MockBackendState {
         daily_usd_equiv_cap: 1.5,
         rpm_limit: 120,
         active: true,
+        project_type: "OTHER",
+        local_origin: null,
+        is_sample: true,
         created_at: nowIso,
         active_key_count: 0,
       },
@@ -839,7 +858,7 @@ function makeDefaultBackendState(): MockBackendState {
       exact_tool_match: true,
       live_status_checked: false,
       live_status_ok: true,
-      server_info: { name: "virtual-gpu-studio", version: "1.0.0" },
+      server_info: { name: "virtual-gpu-studio", version: "1.1.0" },
       tools: [
         "gpu_get_cluster_status",
         "gpu_run_inference",
@@ -858,6 +877,21 @@ function makeDefaultBackendState(): MockBackendState {
       ],
       parse_errors: [],
       stderr_preview: "",
+    },
+    mcpStatus: {
+      installed_in_antigravity: true,
+      bridge_paused: false,
+      mcp_bridge_enabled: true,
+      config_path: "~/.gemini/config/mcp_config.json",
+      other_servers_count: 1,
+      server_name: "virtual-gpu-studio",
+      last_mcp_activity_at: null,
+    },
+    providerCreds: {
+      local_cpu: true,
+      workers_ai: true,
+      groq_free: false,
+      gemini_free: false,
     },
     calls: [],
   };
@@ -891,6 +925,86 @@ function installStatefulMockFetch(state: MockBackendState) {
         strict_no_card_mode: state.studioSettings.strict_no_card_mode,
         global_kill_switch: state.studioSettings.global_kill_switch,
       });
+    }
+
+    if (method === "GET" && pathname === "/v1/live-summary") {
+      const computeProviders = state.providers.filter(
+        (p) => p.bucket !== "SUNSET_WATCHLIST" && p.lane !== "STORAGE"
+      );
+      const connectedGpuProviders = computeProviders.map((p) => {
+        const creds = state.providerCreds[p.provider_id] ?? false;
+        const connected =
+          creds &&
+          p.settings.enabled &&
+          p.breaker.state === "HEALTHY" &&
+          p.locked_reason === null;
+        return {
+          provider_id: p.provider_id,
+          display_name: p.display_name,
+          bucket: p.bucket,
+          lane: p.lane,
+          credentials_configured: creds,
+          enabled: p.settings.enabled,
+          state: p.breaker.state,
+          locked_reason: p.locked_reason,
+          connected,
+          priority_weight: p.settings.priority_weight,
+        };
+      });
+      const ready = connectedGpuProviders
+        .filter((p) => p.connected && p.lane !== "DEMO_ONLY")
+        .sort((a, b) => a.priority_weight - b.priority_weight);
+      const primary = ready[0];
+      const summary: LiveSummaryResponse = {
+        active_jobs: [],
+        active_gpu_right_now: state.studioSettings.global_kill_switch
+          ? {
+              status: "FROZEN",
+              provider_id: "local_cpu",
+              display_name: "Cloud GPUs Frozen (Local CPU Safe Fallback Only)",
+              task_type: null,
+              job_id: null,
+              elapsed_seconds: 0,
+              backup_chain: [],
+            }
+          : {
+              status: "READY",
+              provider_id: primary?.provider_id ?? "local_cpu",
+              display_name: primary?.display_name ?? "Local Windows CPU",
+              task_type: null,
+              job_id: null,
+              elapsed_seconds: 0,
+              backup_chain: ready.slice(1).map((b) => ({
+                provider_id: b.provider_id,
+                display_name: b.display_name,
+              })),
+            },
+        connected_gpu_providers: connectedGpuProviders,
+        connected_gpu_count: connectedGpuProviders.filter((p) => p.connected).length,
+        antigravity_bridge: {
+          installed_in_config: state.mcpStatus.installed_in_antigravity,
+          mcp_paused: !state.studioSettings.mcp_bridge_enabled,
+          mcp_bridge_enabled: state.studioSettings.mcp_bridge_enabled,
+          config_path: state.mcpStatus.config_path,
+          last_seen_at: state.studioSettings.last_mcp_activity_at,
+        },
+        connected_apps: {
+          connected_count: state.projects.filter((p) => p.active).length,
+          paused_count: state.projects.filter((p) => !p.active).length,
+          apps: state.projects.map((p) => ({
+            project_id: p.project_id,
+            name: p.name,
+            project_type: p.project_type,
+            active: p.active,
+            is_sample: p.is_sample,
+            local_origin: p.local_origin,
+            default_commercial: p.default_commercial,
+            default_privacy: p.default_privacy,
+            active_key_count: p.active_key_count,
+          })),
+        },
+      };
+      return jsonResponse(summary);
     }
 
     if (method === "GET" && pathname === "/v1/settings/studio") {
@@ -928,6 +1042,108 @@ function installStatefulMockFetch(state: MockBackendState) {
 
     if (method === "GET" && pathname === "/v1/providers") {
       return jsonResponse(structuredClone(state.providers));
+    }
+
+    const connInfoMatch = pathname.match(/^\/v1\/providers\/([^/]+)\/connection$/);
+    if (method === "GET" && connInfoMatch) {
+      const pid = decodeURIComponent(connInfoMatch[1]);
+      const provider = state.providers.find((p) => p.provider_id === pid);
+      if (!provider) return jsonResponse({ detail: "Not found" }, 404);
+      const configured = state.providerCreds[pid] ?? false;
+      const isLockedPaid = pid === "beam" || provider.bucket === "SUNSET_WATCHLIST";
+      return jsonResponse({
+        provider_id: pid,
+        credentials_configured: configured,
+        required_fields:
+          pid === "groq_free"
+            ? [
+                {
+                  key: "GROQ_API_KEY",
+                  label: "Groq API Key",
+                  secret: true,
+                  required: true,
+                  configured,
+                  placeholder: "gsk_...",
+                },
+              ]
+            : pid === "gemini_free"
+              ? [
+                  {
+                    key: "GEMINI_API_KEY",
+                    label: "Google AI Studio API Key",
+                    secret: true,
+                    required: true,
+                    configured,
+                    placeholder: "AIza...",
+                  },
+                ]
+              : [],
+        signup_url: provider.portal_url,
+        plain_english_guide:
+          pid === "groq_free"
+            ? "100% Free Developer Tier, No Card Needed."
+            : "Managed by Virtual GPU Studio.",
+        is_locked_paid: isLockedPaid,
+        connection_status: isLockedPaid
+          ? "LOCKED_PAID"
+          : configured
+            ? provider.settings.enabled
+              ? "CONNECTED"
+              : "PAUSED"
+            : "NOT_CONNECTED",
+      });
+    }
+
+    const connectMatch = pathname.match(/^\/v1\/providers\/([^/]+)\/connect$/);
+    if (method === "POST" && connectMatch) {
+      const pid = decodeURIComponent(connectMatch[1]);
+      const provider = state.providers.find((p) => p.provider_id === pid);
+      if (!provider) return jsonResponse({ detail: "Not found" }, 404);
+      if (pid === "beam") return jsonResponse({ detail: "PAID_GATED_DISABLED" }, 409);
+      const body = (parsedBody ?? {}) as ProviderConnectRequest;
+      void body;
+      state.providerCreds[pid] = true;
+      provider.settings.enabled = true;
+      return jsonResponse({
+        provider: structuredClone(provider),
+        connection: {
+          provider_id: pid,
+          credentials_configured: true,
+          required_fields: [],
+          signup_url: provider.portal_url,
+          plain_english_guide: "Connected.",
+          is_locked_paid: false,
+          connection_status: "CONNECTED",
+        },
+        probe_status: "VERIFIED_LIVE",
+        probe_message: "Live connection probe succeeded (HTTP 200).",
+        warning: null,
+      });
+    }
+
+    const disconnectMatch = pathname.match(/^\/v1\/providers\/([^/]+)\/disconnect$/);
+    if (method === "POST" && disconnectMatch) {
+      const pid = decodeURIComponent(disconnectMatch[1]);
+      const provider = state.providers.find((p) => p.provider_id === pid);
+      if (!provider) return jsonResponse({ detail: "Not found" }, 404);
+      const body = (parsedBody ?? {}) as ProviderDisconnectRequest;
+      provider.settings.enabled = false;
+      if (body.clear_credentials) {
+        state.providerCreds[pid] = false;
+      }
+      const stillCreds = state.providerCreds[pid] ?? false;
+      return jsonResponse({
+        provider: structuredClone(provider),
+        connection: {
+          provider_id: pid,
+          credentials_configured: stillCreds,
+          required_fields: [],
+          signup_url: provider.portal_url,
+          plain_english_guide: "Disconnected.",
+          is_locked_paid: false,
+          connection_status: stillCreds ? "PAUSED" : "NOT_CONNECTED",
+        },
+      });
     }
 
     const recalMatch = pathname.match(/^\/v1\/providers\/([^/]+)\/recalibrate$/);
@@ -976,6 +1192,62 @@ function installStatefulMockFetch(state: MockBackendState) {
 
     if (method === "GET" && pathname === "/v1/projects") {
       return jsonResponse(structuredClone(state.projects));
+    }
+
+    if (method === "POST" && pathname === "/v1/projects") {
+      const body = (parsedBody ?? {}) as ProjectCreateRequest;
+      const slug = body.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      const newProj: Project = {
+        project_id: slug || "custom-app",
+        name: body.name,
+        default_commercial: Boolean(body.is_commercial),
+        default_privacy: body.has_private_data === false ? "PUBLIC" : "PRIVATE_SENSITIVE",
+        daily_usd_equiv_cap: body.daily_usd_equiv_cap ?? 0,
+        rpm_limit: body.rpm_limit ?? 60,
+        active: true,
+        project_type: body.project_type ?? "WEBSITE",
+        local_origin: body.local_origin ?? null,
+        is_sample: false,
+        created_at: "2026-12-24T12:20:00Z",
+        active_key_count: 1,
+      };
+      state.projects.push(newProj);
+      keyCounter += 1;
+      const rawKey = `gstudio_app_key_${keyCounter}`;
+      const keyObj: ProjectKey = {
+        key_id: `key_app_${keyCounter}`,
+        project_id: newProj.project_id,
+        label: body.key_label ?? "Default Website Key",
+        key_prefix: rawKey.slice(0, 14),
+        scopes: ["jobs:submit", "jobs:read"],
+        revoked: false,
+        last_used_at: null,
+        created_at: "2026-12-24T12:20:00Z",
+      };
+      state.keysByProject[newProj.project_id] = [keyObj];
+      return jsonResponse({ project: structuredClone(newProj), api_key: { ...keyObj, raw_api_key: rawKey } }, 201);
+    }
+
+    const projectPatchDelMatch = pathname.match(/^\/v1\/projects\/([^/]+)$/);
+    if (method === "PATCH" && projectPatchDelMatch) {
+      const projId = decodeURIComponent(projectPatchDelMatch[1]);
+      const proj = state.projects.find((p) => p.project_id === projId);
+      if (!proj) return jsonResponse({ detail: "Project not found" }, 404);
+      const body = (parsedBody ?? {}) as ProjectUpdateRequest;
+      if (body.active !== undefined) proj.active = body.active;
+      if (body.name !== undefined) proj.name = body.name;
+      if (body.local_origin !== undefined) proj.local_origin = body.local_origin;
+      return jsonResponse(structuredClone(proj));
+    }
+
+    if (method === "DELETE" && projectPatchDelMatch) {
+      const projId = decodeURIComponent(projectPatchDelMatch[1]);
+      state.projects = state.projects.filter((p) => p.project_id !== projId);
+      delete state.keysByProject[projId];
+      return jsonResponse({ project_id: projId, deleted: true });
     }
 
     const keysListMatch = pathname.match(/^\/v1\/projects\/([^/]+)\/keys$/);
@@ -1303,6 +1575,39 @@ function installStatefulMockFetch(state: MockBackendState) {
       return jsonResponse(structuredClone(state.mcpConfig));
     }
 
+    if (method === "GET" && pathname === "/v1/mcp/status") {
+      return jsonResponse(structuredClone(state.mcpStatus));
+    }
+
+    if (method === "POST" && pathname === "/v1/mcp/toggle") {
+      const body = (parsedBody ?? {}) as { enabled: boolean };
+      state.studioSettings.mcp_bridge_enabled = body.enabled;
+      state.mcpStatus.mcp_bridge_enabled = body.enabled;
+      state.mcpStatus.bridge_paused = !body.enabled;
+      return jsonResponse(structuredClone(state.mcpStatus));
+    }
+
+    if (method === "POST" && pathname === "/v1/mcp/install") {
+      state.mcpStatus.installed_in_antigravity = true;
+      state.mcpStatus.mcp_bridge_enabled = true;
+      state.mcpStatus.bridge_paused = false;
+      state.studioSettings.mcp_bridge_enabled = true;
+      return jsonResponse({
+        ...structuredClone(state.mcpStatus),
+        backup_path: "~/.gemini/config/mcp_config.json.bak",
+        self_test: structuredClone(state.mcpSelfTest),
+      });
+    }
+
+    if (method === "POST" && pathname === "/v1/mcp/uninstall") {
+      state.mcpStatus.installed_in_antigravity = false;
+      return jsonResponse({
+        ...structuredClone(state.mcpStatus),
+        backup_path: "~/.gemini/config/mcp_config.json.bak",
+        removed: true,
+      });
+    }
+
     if (method === "POST" && pathname === "/v1/mcp/self-test") {
       return jsonResponse(structuredClone(state.mcpSelfTest));
     }
@@ -1354,6 +1659,7 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    window.localStorage.clear();
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -1375,6 +1681,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
 
     // Overview has LOCAL_ESTIMATE, OPERATOR_VERIFIED (with timestamp), and LIVE_PROVIDER_API
@@ -1421,6 +1729,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     const { unmount } = render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
 
     // Healthy cluster -> banner hidden
@@ -1493,7 +1803,7 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     installStatefulMockFetch(state);
 
     render(<App />);
-    await screen.findByText("Cluster Command Overview");
+    await screen.findByText("Home & Live Status");
 
     await waitFor(() => {
       expect(screen.getByTestId("ws-status-pill")).toHaveTextContent("WS: CONNECTED");
@@ -1547,6 +1857,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
 
     // Honest single vs parallel labels
@@ -1584,6 +1896,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-providers"));
     await screen.findByText("Provider Radar & Hard Limits");
@@ -1674,6 +1988,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-projects"));
     await screen.findByText("Projects & SHA-256 API Key Vault");
@@ -1725,6 +2041,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-chaos"));
     await screen.findByText("Live Playground & Chaos Verification");
@@ -1776,6 +2094,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-batch"));
     await screen.findByText("Parallel Batch Fan-Out & Lane B Workers");
@@ -1854,6 +2174,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-vault"));
     await screen.findByText("Shared Artifact Vault & Free-Tier Caps");
@@ -1914,6 +2236,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-mcp"));
     await screen.findByText("Antigravity MCP Connector (Stdio)");
@@ -1951,6 +2275,8 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("ui-mode-engineer"));
     await screen.findByText("Cluster Command Overview");
     await user.click(screen.getByTestId("nav-alerts"));
     await screen.findByText("Alerts, Audit Timeline & Watchdog");
@@ -1992,5 +2318,221 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
       );
     });
     expect(await screen.findByText(/Test alert alert_test_1 dispatched live/i)).toBeInTheDocument();
+  });
+
+  it("v1.1 Simple View default: plain-English labels, Provenance Badges, STOP ALL CLOUD GPUS, and localStorage mode persistence", async () => {
+    const state = makeDefaultBackendState();
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText("Home & Live Status");
+
+    expect(screen.getByTestId("nav-providers")).toHaveTextContent("Free GPU Accounts");
+    expect(screen.getByTestId("nav-projects")).toHaveTextContent("My Websites & Apps");
+    expect(screen.getByTestId("nav-mcp")).toHaveTextContent("Connect Antigravity");
+    expect(screen.getByTestId("kill-switch-button")).toHaveTextContent("STOP ALL CLOUD GPUS");
+    expect(screen.getAllByText(/No-Card Free Mode \(ON — \$0 Safe\)/i).length).toBeGreaterThan(0);
+
+    const badges = screen.getAllByTestId("provenance-badge");
+    expect(badges.some((b) => b.textContent?.includes("Local Estimate"))).toBe(true);
+    expect(badges.some((b) => b.textContent?.includes("Verified by You"))).toBe(true);
+    expect(badges.some((b) => b.textContent?.includes("Live From Provider"))).toBe(true);
+
+    await user.click(screen.getByTestId("ui-mode-engineer"));
+    expect(window.localStorage.getItem("gpu_studio_ui_mode")).toBe("engineer");
+    expect(screen.getByTestId("nav-providers")).toHaveTextContent("Provider Radar");
+
+    await user.click(screen.getByTestId("ui-mode-simple"));
+    expect(window.localStorage.getItem("gpu_studio_ui_mode")).toBe("simple");
+    expect(screen.getByTestId("nav-providers")).toHaveTextContent("Free GPU Accounts");
+  });
+
+  it("v1.1 LIVE RIGHT NOW card & header pill: inline Antigravity pause and Website disconnect", async () => {
+    const state = makeDefaultBackendState();
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    const liveCard = await screen.findByTestId("live-right-now-card");
+    expect(liveCard).toHaveTextContent("LIVE RIGHT NOW");
+    expect(liveCard).toHaveTextContent("READY — Next Up:");
+    expect(screen.getByTestId("header-live-pill")).toHaveTextContent("READY:");
+
+    // Inline Pause Antigravity
+    await user.click(screen.getByTestId("live-toggle-antigravity-btn"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/v1/mcp/toggle" &&
+            (c.body as { enabled: boolean }).enabled === false
+        )
+      ).toBe(true);
+    });
+    expect(liveCard).toHaveTextContent("Paused");
+
+    // Inline Pause Wave Back
+    await user.click(screen.getByTestId("live-toggle-app-wave-back"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "PATCH" &&
+            c.url === "/v1/projects/wave-back" &&
+            (c.body as { active?: boolean }).active === false
+        )
+      ).toBe(true);
+    });
+  });
+
+  it("v1.1 Free GPU Accounts: 1-Click Connect & Disconnect modals + Beam Locked (Paid Plan)", async () => {
+    const state = makeDefaultBackendState();
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("nav-providers"));
+    await screen.findByRole("heading", { name: "Free GPU Accounts" });
+
+    // Beam is permanently locked
+    expect(screen.getByTestId("provider-conn-status-beam")).toHaveTextContent("Locked (Paid Plan)");
+    expect(screen.getByTestId("connect-provider-btn-beam")).toBeDisabled();
+
+    // Groq starts Not Connected -> connect via modal
+    expect(screen.getByTestId("provider-conn-status-groq_free")).toHaveTextContent("Not Connected");
+    await user.click(screen.getByTestId("connect-provider-btn-groq_free"));
+    const connectModal = await screen.findByTestId("connect-provider-modal");
+    const keyInput = within(connectModal).getByLabelText(/^Groq API Key/i);
+    await user.type(keyInput, "gsk_test_key_value");
+    await user.click(within(connectModal).getByTestId("save-test-provider-btn"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("connect-provider-modal")).not.toBeInTheDocument();
+    });
+    expect(
+      state.calls.some((c) => c.method === "POST" && c.url === "/v1/providers/groq_free/connect")
+    ).toBe(true);
+
+    // Pause Only -> clear_credentials: false
+    await user.click(screen.getByTestId("disconnect-provider-btn-groq_free"));
+    const discModal = await screen.findByTestId("disconnect-provider-modal");
+    await user.click(within(discModal).getByTestId("provider-pause-only-btn"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/v1/providers/groq_free/disconnect" &&
+            (c.body as { clear_credentials: boolean }).clear_credentials === false
+        )
+      ).toBe(true);
+    });
+
+    // Disconnect & Remove Saved Key -> clear_credentials: true
+    await user.click(screen.getByTestId("disconnect-provider-btn-groq_free"));
+    const discModal2 = await screen.findByTestId("disconnect-provider-modal");
+    await user.click(within(discModal2).getByTestId("provider-remove-key-btn"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.url === "/v1/providers/groq_free/disconnect" &&
+            (c.body as { clear_credentials: boolean }).clear_credentials === true
+        )
+      ).toBe(true);
+    });
+  });
+
+  it("v1.1 Connect Antigravity: 1-Click Connect, Instant Pause, Uninstall, and collapsible Manual JSON", async () => {
+    const state = makeDefaultBackendState();
+    state.mcpStatus.installed_in_antigravity = false;
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("nav-mcp"));
+    await screen.findByTestId("antigravity-connection-card");
+
+    expect(screen.getByTestId("antigravity-status-badge")).toHaveTextContent("Not Connected");
+    // Manual JSON collapsed by default in Simple View
+    expect(screen.queryByTestId("mcp-config-json")).not.toBeInTheDocument();
+
+    // 1-Click Connect
+    await user.click(screen.getByTestId("mcp-install-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("antigravity-status-badge")).toHaveTextContent("Connected");
+    });
+    expect(screen.getByTestId("mcp-self-test-result")).toHaveTextContent("MCP HANDSHAKE VERIFIED — PASS");
+
+    // Instant Pause
+    await user.click(screen.getByTestId("mcp-toggle-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("antigravity-status-badge")).toHaveTextContent("Paused");
+    });
+
+    // Disconnect & Remove
+    await user.click(screen.getByTestId("mcp-uninstall-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("antigravity-status-badge")).toHaveTextContent("Not Connected");
+    });
+
+    // Expand Manual Setup JSON
+    await user.click(screen.getByTestId("toggle-manual-mcp-json-btn"));
+    expect(await screen.findByTestId("mcp-config-json")).toHaveTextContent("${GPU_STUDIO_API_KEY}");
+  });
+
+  it("v1.1 My Websites & Apps: removes sample, creates new Voice Copy Website, toggles ON/OFF, and renders 3-tab connect drawer", async () => {
+    const state = makeDefaultBackendState();
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await screen.findByText("Home & Live Status");
+    await user.click(screen.getByTestId("nav-projects"));
+    await screen.findByRole("heading", { name: "My Websites & Apps" });
+
+    // Remove sample template Wave Back
+    await user.click(screen.getByTestId("remove-sample-wave-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("project-card-wave-back")).not.toBeInTheDocument();
+    });
+
+    // Create new website via 3-field wizard
+    await user.click(screen.getByTestId("open-connect-app-btn"));
+    const modal = await screen.findByTestId("connect-app-modal");
+    await user.type(within(modal).getByTestId("new-app-name-input"), "My Voice Copy Website");
+    await user.type(within(modal).getByTestId("new-app-origin-input"), "http://localhost:3000");
+    await user.click(within(modal).getByTestId("create-app-submit-btn"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("connect-app-modal")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByTestId("project-card-my-voice-copy-website")).toBeInTheDocument();
+    expect(screen.getByTestId("one-time-api-key-box")).toHaveTextContent("gstudio_app_key_1");
+
+    // Drawer defaults to Antigravity prompt with zero hardcoded secrets
+    const drawerCode = screen.getByTestId("connect-drawer-code");
+    expect(drawerCode).toHaveTextContent("my-voice-copy-website");
+    expect(drawerCode).toHaveTextContent("${GPU_STUDIO_API_KEY}");
+    expect(drawerCode.textContent).not.toContain("gstudio_app_key_1");
+
+    // Switch to JavaScript & Python tabs
+    await user.click(screen.getByTestId("tab-connect-js"));
+    expect(screen.getByTestId("connect-drawer-code")).toHaveTextContent("fetch(\"http://127.0.0.1:8787/v1/jobs\"");
+    await user.click(screen.getByTestId("tab-connect-py"));
+    expect(screen.getByTestId("connect-drawer-code")).toHaveTextContent("from gpu_studio_sdk import GpuStudioClient");
+
+    // Instant ON/OFF disconnect toggle
+    await user.click(screen.getByTestId("toggle-project-my-voice-copy-website"));
+    await waitFor(() => {
+      expect(screen.getByTestId("toggle-project-my-voice-copy-website")).toHaveTextContent(
+        "Disconnected"
+      );
+    });
   });
 });

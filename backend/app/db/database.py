@@ -484,6 +484,8 @@ def _seed_projects() -> list[dict[str, Any]]:
             "default_privacy": "INTERNAL",
             "daily_usd_equiv_cap": 0.0,
             "rpm_limit": 60,
+            "project_type": "VOICE_APP",
+            "is_sample": 1,
         },
         {
             "project_id": "3d-blender-studio",
@@ -492,6 +494,8 @@ def _seed_projects() -> list[dict[str, Any]]:
             "default_privacy": "INTERNAL",
             "daily_usd_equiv_cap": 0.0,
             "rpm_limit": 60,
+            "project_type": "BLENDER_3D",
+            "is_sample": 1,
         },
         {
             "project_id": "wave-back",
@@ -500,8 +504,33 @@ def _seed_projects() -> list[dict[str, Any]]:
             "default_privacy": "PUBLIC",
             "daily_usd_equiv_cap": 0.0,
             "rpm_limit": 60,
+            "project_type": "WEBSITE",
+            "is_sample": 1,
         },
     ]
+
+
+def _ensure_v11_columns(conn: sqlite3.Connection) -> None:
+    """Idempotently migrate existing v1.0 SQLite WAL databases to v1.1.0 columns."""
+    studio_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(studio_settings)").fetchall()}
+    if "mcp_bridge_enabled" not in studio_cols:
+        conn.execute(
+            "ALTER TABLE studio_settings ADD COLUMN mcp_bridge_enabled INTEGER NOT NULL DEFAULT 1"
+        )
+    if "last_mcp_activity_at" not in studio_cols:
+        conn.execute("ALTER TABLE studio_settings ADD COLUMN last_mcp_activity_at TEXT")
+
+    project_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
+    if "project_type" not in project_cols:
+        conn.execute(
+            "ALTER TABLE projects ADD COLUMN project_type TEXT NOT NULL DEFAULT 'OTHER'"
+        )
+    if "local_origin" not in project_cols:
+        conn.execute("ALTER TABLE projects ADD COLUMN local_origin TEXT")
+    if "is_sample" not in project_cols:
+        conn.execute(
+            "ALTER TABLE projects ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
@@ -517,14 +546,16 @@ def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
 
     with get_connection(db_path) as conn:
         conn.executescript(schema_sql)
+        _ensure_v11_columns(conn)
         conn.execute("PRAGMA foreign_keys = ON;")
 
         conn.execute(
             """
             INSERT OR IGNORE INTO studio_settings (
                 id, strict_no_card_mode, global_kill_switch, active_artifact_backend,
-                webhook_discord_url_ref, windows_toast_enabled, updated_at
-            ) VALUES (1, ?, ?, ?, ?, ?, ?)
+                webhook_discord_url_ref, windows_toast_enabled, mcp_bridge_enabled,
+                last_mcp_activity_at, updated_at
+            ) VALUES (1, ?, ?, ?, ?, ?, 1, NULL, ?)
             """,
             (strict_no_card, global_kill, active_backend, webhook_ref, toast_enabled, now),
         )
@@ -613,8 +644,8 @@ def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
                 """
                 INSERT OR IGNORE INTO projects (
                     project_id, name, default_commercial, default_privacy,
-                    daily_usd_equiv_cap, rpm_limit, active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                    daily_usd_equiv_cap, rpm_limit, active, project_type, local_origin, is_sample, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)
                 """,
                 (
                     proj["project_id"],
@@ -623,6 +654,8 @@ def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
                     proj["default_privacy"],
                     proj["daily_usd_equiv_cap"],
                     proj["rpm_limit"],
+                    proj["project_type"],
+                    proj["is_sample"],
                     now,
                 ),
             )

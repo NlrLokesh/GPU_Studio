@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import uuid
@@ -24,6 +25,7 @@ from app.core.contracts import (
     PrivacyLevel,
     ProjectKeyCreatedResponse,
     ProjectKeyView,
+    ProjectType,
     ProjectView,
     ProvenanceBadge,
     ProviderSettingsView,
@@ -39,13 +41,21 @@ def _hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
+def _slugify_project_name(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return (slug[:48] or "custom-app").strip("-")
+
+
 def _row_to_studio_settings(row: sqlite3.Row) -> StudioSettingsView:
+    keys = set(row.keys())
     return StudioSettingsView(
         strict_no_card_mode=bool(row["strict_no_card_mode"]),
         global_kill_switch=bool(row["global_kill_switch"]),
         active_artifact_backend=ArtifactBackend(row["active_artifact_backend"]),
         webhook_discord_url_ref=row["webhook_discord_url_ref"],
         windows_toast_enabled=bool(row["windows_toast_enabled"]),
+        mcp_bridge_enabled=bool(row["mcp_bridge_enabled"]) if "mcp_bridge_enabled" in keys else True,
+        last_mcp_activity_at=row["last_mcp_activity_at"] if "last_mcp_activity_at" in keys else None,
         updated_at=row["updated_at"],
     )
 
@@ -239,6 +249,8 @@ class StudioRepository:
         webhook_discord_url_ref: str | None = None,
         update_webhook_ref: bool = False,
         windows_toast_enabled: bool | None = None,
+        mcp_bridge_enabled: bool | None = None,
+        last_mcp_activity_at: str | None = None,
     ) -> StudioSettingsView:
         updates: list[str] = []
         params: list[Any] = []
@@ -262,6 +274,12 @@ class StudioRepository:
         if windows_toast_enabled is not None:
             updates.append("windows_toast_enabled = ?")
             params.append(int(windows_toast_enabled))
+        if mcp_bridge_enabled is not None:
+            updates.append("mcp_bridge_enabled = ?")
+            params.append(int(mcp_bridge_enabled))
+        if last_mcp_activity_at is not None:
+            updates.append("last_mcp_activity_at = ?")
+            params.append(last_mcp_activity_at)
 
         updates.append("updated_at = ?")
         params.append(utc_now_iso())
@@ -695,6 +713,29 @@ class StudioRepository:
 
     # ── projects & project_api_keys ──────────────────────────────────────────
 
+    @staticmethod
+    def _row_to_project(r: sqlite3.Row) -> ProjectView:
+        keys = set(r.keys())
+        raw_ptype = str(r["project_type"]) if "project_type" in keys and r["project_type"] else "OTHER"
+        try:
+            ptype = ProjectType(raw_ptype)
+        except ValueError:
+            ptype = ProjectType.OTHER
+        return ProjectView(
+            project_id=r["project_id"],
+            name=r["name"],
+            default_commercial=bool(r["default_commercial"]),
+            default_privacy=PrivacyLevel(r["default_privacy"]),
+            daily_usd_equiv_cap=float(r["daily_usd_equiv_cap"]),
+            rpm_limit=int(r["rpm_limit"]),
+            active=bool(r["active"]),
+            project_type=ptype,
+            local_origin=r["local_origin"] if "local_origin" in keys else None,
+            is_sample=bool(r["is_sample"]) if "is_sample" in keys else False,
+            created_at=r["created_at"],
+            active_key_count=int(r["active_key_count"]),
+        )
+
     def list_projects(self) -> list[ProjectView]:
         with get_connection(self.db_path) as conn:
             rows = conn.execute(
@@ -703,23 +744,10 @@ class StudioRepository:
                        (SELECT COUNT(*) FROM project_api_keys k
                         WHERE k.project_id = p.project_id AND k.revoked = 0) AS active_key_count
                 FROM projects p
-                ORDER BY p.project_id ASC
+                ORDER BY p.is_sample ASC, p.project_id ASC
                 """
             ).fetchall()
-            return [
-                ProjectView(
-                    project_id=r["project_id"],
-                    name=r["name"],
-                    default_commercial=bool(r["default_commercial"]),
-                    default_privacy=PrivacyLevel(r["default_privacy"]),
-                    daily_usd_equiv_cap=float(r["daily_usd_equiv_cap"]),
-                    rpm_limit=int(r["rpm_limit"]),
-                    active=bool(r["active"]),
-                    created_at=r["created_at"],
-                    active_key_count=int(r["active_key_count"]),
-                )
-                for r in rows
-            ]
+            return [self._row_to_project(r) for r in rows]
 
     def get_project(self, project_id: str) -> ProjectView | None:
         with get_connection(self.db_path) as conn:
@@ -735,17 +763,167 @@ class StudioRepository:
             ).fetchone()
             if r is None:
                 return None
-            return ProjectView(
-                project_id=r["project_id"],
-                name=r["name"],
-                default_commercial=bool(r["default_commercial"]),
-                default_privacy=PrivacyLevel(r["default_privacy"]),
-                daily_usd_equiv_cap=float(r["daily_usd_equiv_cap"]),
-                rpm_limit=int(r["rpm_limit"]),
-                active=bool(r["active"]),
-                created_at=r["created_at"],
-                active_key_count=int(r["active_key_count"]),
+            return self._row_to_project(r)
+
+    def create_project(
+        self,
+        *,
+        name: str,
+        project_type: ProjectType | str = ProjectType.WEBSITE,
+        default_commercial: bool = False,
+        default_privacy: PrivacyLevel | str = PrivacyLevel.PRIVATE_SENSITIVE,
+        local_origin: str | None = None,
+        daily_usd_equiv_cap: float = 0.0,
+        rpm_limit: int = 60,
+    ) -> ProjectView:
+        base_slug = _slugify_project_name(name)
+        now = utc_now_iso()
+        ptype_val = project_type.value if isinstance(project_type, ProjectType) else str(project_type)
+        priv_val = (
+            default_privacy.value
+            if isinstance(default_privacy, PrivacyLevel)
+            else str(default_privacy)
+        )
+
+        with get_connection(self.db_path) as conn:
+            candidate_id = base_slug
+            suffix = 2
+            while (
+                conn.execute(
+                    "SELECT 1 FROM projects WHERE project_id = ?", (candidate_id,)
+                ).fetchone()
+                is not None
+            ):
+                candidate_id = f"{base_slug}-{suffix}"
+                suffix += 1
+
+            conn.execute(
+                """
+                INSERT INTO projects (
+                    project_id, name, default_commercial, default_privacy,
+                    daily_usd_equiv_cap, rpm_limit, active, project_type,
+                    local_origin, is_sample, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0, ?)
+                """,
+                (
+                    candidate_id,
+                    name.strip(),
+                    int(default_commercial),
+                    priv_val,
+                    float(daily_usd_equiv_cap),
+                    int(rpm_limit),
+                    ptype_val,
+                    local_origin,
+                    now,
+                ),
             )
+            row = conn.execute(
+                """
+                SELECT p.*, 0 AS active_key_count FROM projects p WHERE p.project_id = ?
+                """,
+                (candidate_id,),
+            ).fetchone()
+            assert row is not None
+            return self._row_to_project(row)
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        project_type: ProjectType | str | None = None,
+        default_commercial: bool | None = None,
+        default_privacy: PrivacyLevel | str | None = None,
+        active: bool | None = None,
+        local_origin: str | None = None,
+        update_local_origin: bool = False,
+        daily_usd_equiv_cap: float | None = None,
+        rpm_limit: int | None = None,
+    ) -> ProjectView:
+        updates: list[str] = []
+        params: list[Any] = []
+        if name is not None:
+            updates.append("name = ?")
+            params.append(name.strip())
+        if project_type is not None:
+            ptype_val = project_type.value if isinstance(project_type, ProjectType) else str(project_type)
+            updates.append("project_type = ?")
+            params.append(ptype_val)
+        if default_commercial is not None:
+            updates.append("default_commercial = ?")
+            params.append(int(default_commercial))
+        if default_privacy is not None:
+            priv_val = (
+                default_privacy.value
+                if isinstance(default_privacy, PrivacyLevel)
+                else str(default_privacy)
+            )
+            updates.append("default_privacy = ?")
+            params.append(priv_val)
+        if active is not None:
+            updates.append("active = ?")
+            params.append(int(active))
+        if update_local_origin:
+            updates.append("local_origin = ?")
+            params.append(local_origin)
+        if daily_usd_equiv_cap is not None:
+            updates.append("daily_usd_equiv_cap = ?")
+            params.append(float(daily_usd_equiv_cap))
+        if rpm_limit is not None:
+            updates.append("rpm_limit = ?")
+            params.append(int(rpm_limit))
+
+        if not updates:
+            existing = self.get_project(project_id)
+            if existing is None:
+                raise LookupError(f"Project not found: {project_id}")
+            return existing
+
+        params.append(project_id)
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                f"UPDATE projects SET {', '.join(updates)} WHERE project_id = ?",
+                params,
+            )
+            if cur.rowcount == 0:
+                raise LookupError(f"Project not found: {project_id}")
+            r = conn.execute(
+                """
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM project_api_keys k
+                        WHERE k.project_id = p.project_id AND k.revoked = 0) AS active_key_count
+                FROM projects p
+                WHERE p.project_id = ?
+                """,
+                (project_id,),
+            ).fetchone()
+            assert r is not None
+            return self._row_to_project(r)
+
+    def delete_project(self, project_id: str) -> bool:
+        """Delete a project, revoking all keys and safely cleaning job FK references."""
+        with get_connection(self.db_path) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM projects WHERE project_id = ?", (project_id,)
+            ).fetchone()
+            if exists is None:
+                raise LookupError(f"Project not found: {project_id}")
+
+            conn.execute(
+                "UPDATE project_api_keys SET revoked = 1 WHERE project_id = ?",
+                (project_id,),
+            )
+            conn.execute(
+                "UPDATE r2_objects SET project_id = NULL WHERE project_id = ?",
+                (project_id,),
+            )
+            conn.execute(
+                "DELETE FROM job_attempts WHERE job_id IN (SELECT job_id FROM jobs WHERE project_id = ?)",
+                (project_id,),
+            )
+            conn.execute("DELETE FROM jobs WHERE project_id = ?", (project_id,))
+            conn.execute("DELETE FROM projects WHERE project_id = ?", (project_id,))
+        return True
 
     def create_project_key(
         self, project_id: str, label: str, scopes: list[str]

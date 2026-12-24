@@ -25,6 +25,8 @@ async def submit_job(body: JobSubmitRequest, request: Request) -> JobView:
         return await gateway.submit_job(body)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.get("/jobs/{job_id}", response_model=JobView)
@@ -42,3 +44,5 @@ async def submit_fanout(body: FanoutRequest, request: Request) -> FanoutResponse
         return await gateway.submit_fanout(body)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
