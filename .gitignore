@@ -1,0 +1,61 @@
+# Python & virtual environments
+.venv/
+.uv-python/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+kaggle.json
+credentials.json
+token.json
+*.vault.enc
+.modal.toml
+.beam/
+secrets/
+
+# Local databases & runtime vaults
+data/
+vault/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Frontend & JS
+node_modules/
+frontend/node_modules/
+frontend/dist/
+sdk/ts/node_modules/
+sdk/ts/dist/
+dist/
+.vite/
+
+# Large media & model binaries (never commit)
+*.blend
+*.blend1
+*.wav
+*.onnx
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

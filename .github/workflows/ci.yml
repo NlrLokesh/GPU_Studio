@@ -1,0 +1,123 @@
+name: Virtual GPU Studio CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret & Hygiene Scan (gitleaks + detect-secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks Secret Scanner
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python 3.12 & detect-secrets
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run detect-secrets audit
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python detect-secrets
+          .venv/bin/detect-secrets scan \
+            --exclude-files '(\.git/|node_modules/|dist/|package-lock\.json|tests/|test_mcp_handshake\.py)' \
+            > /tmp/secrets-scan.json
+          .venv/bin/python -c "
+          import json, sys
+          data = json.load(open('/tmp/secrets-scan.json'))
+          hits = {k: v for k, v in data.get('results', {}).items() if v}
+          if hits:
+              print('Potential secrets detected:', json.dumps(hits, indent=2))
+              sys.exit(1)
+          print('detect-secrets scan passed: 0 findings.')
+          "
+
+      - name: Verify no tracked runtime databases, .env, or large >1MB files
+        run: |
+          python3 -c "
+          import os, subprocess, sys
+          files = subprocess.check_output(['git', 'ls-files'], text=True).splitlines()
+          forbidden_ext = ('.db', '.db-wal', '.db-shm', '.sqlite', '.sqlite3', '.env', '.vault.enc')
+          forbidden_names = {'kaggle.json', 'credentials.json', 'token.json', '.modal.toml'}
+          bad = []
+          for f in files:
+              base = os.path.basename(f)
+              if base == '.env.example':
+                  continue
+              if base in forbidden_names or any(f.endswith(ext) for ext in forbidden_ext):
+                  bad.append(f'Forbidden file tracked: {f}')
+              elif os.path.isfile(f) and os.path.getsize(f) > 1024 * 1024:
+                  bad.append(f'Large file (>1 MB) tracked: {f} ({os.path.getsize(f)} bytes)')
+          if bad:
+              print('\n'.join(bad))
+              sys.exit(1)
+          print(f'Hygiene check passed across {len(files)} tracked files.')
+          "
+
+  python-backend-mcp-sdk:
+    name: Python 3.12 — Ruff, Backend, Chaos, Integration, MCP & SDK
+    runs-on: ubuntu-latest
+    env:
+      STUDIO_DISABLE_OS_TOAST: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv & Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create isolated .venv and install dependencies
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Lint with Ruff
+        run: .venv/bin/ruff check --config backend/pyproject.toml backend mcp_server sdk/python sdk/examples
+
+      - name: Run full pytest suite (unit + chaos + integration + MCP handshake + Python SDK)
+        run: |
+          .venv/bin/pytest \
+            backend/tests/unit \
+            backend/tests/chaos \
+            backend/tests/integration \
+            mcp_server/test_mcp_handshake.py \
+            sdk/python/tests \
+            -q
+
+  node-ts-sdk-and-frontend:
+    name: Node 24 — TypeScript SDK & React Studio UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Typecheck & Test TypeScript SDK (zero runtime deps)
+        run: |
+          npm --prefix sdk/ts ci || npm --prefix sdk/ts install
+          npm --prefix sdk/ts run typecheck
+          npm --prefix sdk/ts test
+
+      - name: Typecheck, Test & Build Frontend Studio UI
+        run: |
+          npm --prefix frontend ci || npm --prefix frontend install
+          npm --prefix frontend run typecheck
+          npm --prefix frontend test
+          npm --prefix frontend run build
