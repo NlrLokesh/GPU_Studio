@@ -44,6 +44,35 @@ interface OverviewPageProps {
   onNavigate: (page: PageId) => void;
 }
 
+const SHORT_PROVIDER_NAMES: Record<string, string> = {
+  local_cpu: "Local CPU",
+  workers_ai: "Workers AI",
+  groq_free: "Groq Free",
+  gemini_free: "Gemini Free",
+  kaggle: "Kaggle",
+  colab: "Colab Free",
+  hf_zerogpu: "HF ZeroGPU",
+  modal: "Modal",
+  cloudflare_r2: "Cloudflare R2",
+  b2_private: "Backblaze B2",
+  local_cas: "Local Disk Vault",
+  beam: "Beam (Locked)",
+};
+
+const STORAGE_BACKEND_LABELS: Record<string, string> = {
+  local_cas: "Local Disk Vault",
+  b2_private: "Backblaze B2 Private",
+  cloudflare_r2: "Cloudflare R2 Private",
+};
+
+function getShortProviderName(providerId: string, displayName: string): string {
+  return SHORT_PROVIDER_NAMES[providerId] ?? displayName;
+}
+
+function getStorageBackendLabel(backend: string): string {
+  return STORAGE_BACKEND_LABELS[backend] ?? backend;
+}
+
 export function OverviewPage({
   studioSettings,
   providers,
@@ -67,6 +96,20 @@ export function OverviewPage({
   const healthyEnabled = nonWatchlist.filter(
     (p) => p.settings.enabled && p.breaker.state === "HEALTHY"
   );
+  const connectedPoolProviders = liveSummary
+    ? liveSummary.connected_gpu_providers.filter((gp) => gp.connected)
+    : healthyEnabled
+        .filter((p) => p.lane !== "STORAGE")
+        .map((p) => ({
+          provider_id: p.provider_id,
+          display_name: p.display_name,
+        }));
+  const connectedPoolCount = liveSummary
+    ? liveSummary.connected_gpu_count
+    : connectedPoolProviders.length;
+  const totalComputeCatalogCount = liveSummary
+    ? liveSummary.connected_gpu_providers.length
+    : nonWatchlist.filter((p) => p.lane !== "STORAGE").length;
   const totalActiveVramGb = healthyEnabled.reduce((sum, p) => sum + p.max_vram_gb, 0);
   const totalHealthyConcurrency = healthyEnabled.reduce(
     (sum, p) => sum + (p.settings.custom_concurrency_cap ?? p.max_concurrency),
@@ -146,6 +189,7 @@ export function OverviewPage({
 
   const activeGpu = liveSummary?.active_gpu_right_now;
   const gpuProviders = liveSummary?.connected_gpu_providers ?? [];
+  const liveByProviderId = new Map(gpuProviders.map((gp) => [gp.provider_id, gp]));
   const bridge = liveSummary?.antigravity_bridge;
   const apps = liveSummary?.connected_apps.apps ?? [];
 
@@ -252,7 +296,7 @@ export function OverviewPage({
                 {gpuProviders.length === 0 ? (
                   <span className="text-xs text-slate-400">Loading provider accounts…</span>
                 ) : (
-                  gpuProviders.slice(0, 6).map((gp) => (
+                  gpuProviders.slice(0, 8).map((gp) => (
                     <span
                       key={gp.provider_id}
                       className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
@@ -261,7 +305,7 @@ export function OverviewPage({
                           : "border-slate-700 bg-slate-900 text-slate-400"
                       }`}
                     >
-                      <span>{gp.display_name.split(" ")[0]}</span>
+                      <span>{getShortProviderName(gp.provider_id, gp.display_name)}</span>
                       <span>{gp.connected ? "Connected" : "Not Connected"}</span>
                     </span>
                   ))
@@ -312,7 +356,18 @@ export function OverviewPage({
                         : "Connected"}
                   </span>
                 </div>
-                {bridge && (
+                {bridge && !bridge.installed_in_config && (
+                  <button
+                    type="button"
+                    data-testid="live-connect-antigravity-btn"
+                    onClick={() => onNavigate("mcp")}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    <span>Connect</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+                {bridge && bridge.installed_in_config && (
                   <button
                     type="button"
                     data-testid="live-toggle-antigravity-btn"
@@ -433,25 +488,33 @@ export function OverviewPage({
                 {isSimple ? "Ready GPU Accounts" : "Healthy Enabled Providers"}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-extrabold text-white tabular-mono">
-                  {healthyEnabled.length}
+                <span
+                  data-testid="capacity-connected-count"
+                  className="text-2xl font-extrabold text-white tabular-mono"
+                >
+                  {connectedPoolCount}
                 </span>
                 <span className="text-xs text-slate-400 tabular-mono">
-                  / {nonWatchlist.length} {isSimple ? "available" : "catalog"}
+                  / {totalComputeCatalogCount} {isSimple ? "available" : "catalog"}
                 </span>
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
-                {healthyEnabled.slice(0, 4).map((p) => (
+                {connectedPoolProviders.slice(0, 4).map((p) => (
                   <span
                     key={p.provider_id}
-                    className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 tabular-mono"
+                    className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200"
                   >
-                    {p.provider_id}
+                    {isSimple ? getShortProviderName(p.provider_id, p.display_name) : p.provider_id}
                   </span>
                 ))}
-                {healthyEnabled.length > 4 && (
+                {connectedPoolProviders.length > 4 && (
                   <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-300 tabular-mono">
-                    +{healthyEnabled.length - 4}
+                    +{connectedPoolProviders.length - 4}
+                  </span>
+                )}
+                {connectedPoolProviders.length === 0 && (
+                  <span className="text-[10px] text-slate-400">
+                    {isSimple ? "No accounts connected yet" : "0 ready"}
                   </span>
                 )}
               </div>
@@ -471,8 +534,10 @@ export function OverviewPage({
               </div>
               <div className="mt-2 text-[11px] text-slate-400">
                 {isSimple ? "File Storage:" : "Active Vault:"}{" "}
-                <span className="font-semibold text-slate-200 tabular-mono">
-                  {studioSettings?.active_artifact_backend ?? "local_cas"}
+                <span className="font-semibold text-slate-200">
+                  {isSimple
+                    ? getStorageBackendLabel(studioSettings?.active_artifact_backend ?? "local_cas")
+                    : (studioSettings?.active_artifact_backend ?? "local_cas")}
                 </span>
               </div>
             </div>
@@ -652,22 +717,59 @@ export function OverviewPage({
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-mono ${getBreakerBadgeClasses(
-                          provider.breaker.state
-                        )}`}
-                      >
-                        {provider.breaker.state}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-mono ${
-                          provider.settings.enabled
-                            ? "bg-emerald-500/15 text-emerald-300"
-                            : "bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        {provider.settings.enabled ? "ON" : "OFF"}
-                      </span>
+                      {(() => {
+                        const liveInfo = liveByProviderId.get(provider.provider_id);
+                        const needsKeyInSimple =
+                          isSimple &&
+                          liveInfo !== undefined &&
+                          !liveInfo.credentials_configured &&
+                          !provider.locked_reason;
+                        if (needsKeyInSimple) {
+                          return (
+                            <span
+                              data-testid={`overview-needs-key-${provider.provider_id}`}
+                              className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                            >
+                              Needs Key
+                            </span>
+                          );
+                        }
+                        return (
+                          <>
+                            {!isSimple && (
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tabular-mono ${getBreakerBadgeClasses(
+                                  provider.breaker.state
+                                )}`}
+                              >
+                                {provider.breaker.state}
+                              </span>
+                            )}
+                            {isSimple && (
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                  provider.settings.enabled && provider.breaker.state === "HEALTHY"
+                                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                                    : getBreakerBadgeClasses(provider.breaker.state)
+                                }`}
+                              >
+                                {provider.settings.enabled && provider.breaker.state === "HEALTHY"
+                                  ? "Ready"
+                                  : provider.breaker.state}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-mono ${
+                                provider.settings.enabled
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {provider.settings.enabled ? "ON" : "OFF"}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
 

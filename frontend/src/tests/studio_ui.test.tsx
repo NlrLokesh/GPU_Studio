@@ -60,7 +60,7 @@ function makeDefaultBackendState(): MockBackendState {
   return {
     health: {
       status: "ok",
-      version: "1.1.0",
+      version: "1.1.1",
       db_journal_mode: "wal",
       blender_53_detected: true,
       blender_executable: "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe",
@@ -858,7 +858,7 @@ function makeDefaultBackendState(): MockBackendState {
       exact_tool_match: true,
       live_status_checked: false,
       live_status_ok: true,
-      server_info: { name: "virtual-gpu-studio", version: "1.1.0" },
+      server_info: { name: "virtual-gpu-studio", version: "1.1.1" },
       tools: [
         "gpu_get_cluster_status",
         "gpu_run_inference",
@@ -952,7 +952,7 @@ function installStatefulMockFetch(state: MockBackendState) {
         };
       });
       const ready = connectedGpuProviders
-        .filter((p) => p.connected && p.lane !== "DEMO_ONLY")
+        .filter((p) => p.connected && (p.lane === "LANE_A" || p.lane === "LIVE_INFER"))
         .sort((a, b) => a.priority_weight - b.priority_weight);
       const primary = ready[0];
       const summary: LiveSummaryResponse = {
@@ -2385,6 +2385,78 @@ describe("Virtual GPU Studio Phase 6 Control Plane UI", () => {
         )
       ).toBe(true);
     });
+  });
+
+  it("v1.1.1 Overview clarity: distinct short names, Antigravity Connect CTA when uninstalled, and matching capacity count", async () => {
+    const state = makeDefaultBackendState();
+    state.mcpStatus.installed_in_antigravity = false;
+    state.providers.push({
+      provider_id: "colab",
+      display_name: "Google Colab Free GPU",
+      bucket: "ZERO_CARD",
+      lane: "LANE_B",
+      supports_commercial: true,
+      allows_private_data: true,
+      max_vram_gb: 15,
+      max_concurrency: 1,
+      supported_tasks: ["TRAIN_JOB"],
+      pricing_rates: {},
+      data_source_badge: "LOCAL_ESTIMATE",
+      portal_url: "https://colab.research.google.com",
+      locked_reason: null,
+      settings: {
+        provider_id: "colab",
+        enabled: true,
+        portal_spend_limit_confirmed: false,
+        soft_cap_pct: 0.9,
+        warning_pct: 0.8,
+        cost_safety_multiplier: 1.0,
+        custom_concurrency_cap: 1,
+        priority_weight: 210,
+        updated_at: "2026-12-24T12:00:00Z",
+      },
+      breaker: {
+        provider_id: "colab",
+        state: "HEALTHY",
+        consecutive_failures: 0,
+        first_failure_at: null,
+        last_failure_at: null,
+        last_error_code: null,
+        last_error_message: null,
+        tripped_at: null,
+        cooldown_until: null,
+        requires_founder_ack: false,
+      },
+      quotas: [],
+    });
+    state.providerCreds.colab = true;
+    installStatefulMockFetch(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+    const liveCard = await screen.findByTestId("live-right-now-card");
+    // Distinct short names (never two "Google" chips)
+    expect(liveCard).toHaveTextContent("Gemini Free");
+    expect(liveCard).toHaveTextContent("Colab Free");
+    expect(liveCard).toHaveTextContent("Workers AI");
+    expect(liveCard).toHaveTextContent("Groq Free");
+    expect(liveCard).toHaveTextContent("Local CPU");
+
+    // Batch-only Colab is NOT picked as Next Up
+    expect(liveCard).toHaveTextContent("READY — Next Up: Local Workstation CPU/GPU Fallback");
+
+    // Matching connected count on Free GPU Capacity card + human-readable storage label
+    expect(screen.getByTestId("capacity-connected-count")).toHaveTextContent("3");
+    expect(screen.getByText("Local Disk Vault")).toBeInTheDocument();
+
+    // Unconfigured cloud accounts show "Needs Key" instead of ON in Simple View
+    expect(screen.getByTestId("overview-needs-key-groq_free")).toHaveTextContent("Needs Key");
+    expect(screen.getByTestId("overview-needs-key-gemini_free")).toHaveTextContent("Needs Key");
+
+    // Antigravity shows Connect CTA instead of Pause when not installed
+    expect(screen.queryByTestId("live-toggle-antigravity-btn")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("live-connect-antigravity-btn"));
+    expect(await screen.findByTestId("antigravity-connection-card")).toBeInTheDocument();
   });
 
   it("v1.1 Free GPU Accounts: 1-Click Connect & Disconnect modals + Beam Locked (Paid Plan)", async () => {

@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_BLENDER_WINDOWS_PATH = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
-STUDIO_VERSION = "1.1.0"
+STUDIO_VERSION = "1.1.1"
 
 
 class Settings(BaseSettings):

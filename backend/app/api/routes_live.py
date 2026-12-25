@@ -20,6 +20,8 @@ _HEALTHY_STATES = {
     BreakerState.DEGRADED_SLOW.value,
 }
 
+_LIVE_INFER_LANES = {"LANE_A", "LIVE_INFER"}
+
 
 def _compute_elapsed_seconds(started_at: str | None, created_at: str) -> float:
     ref = started_at or created_at
@@ -98,7 +100,7 @@ def get_live_summary(request: Request) -> dict[str, Any]:
                 "priority_weight": p.settings.priority_weight,
             }
         )
-        if is_connected and p.lane != "DEMO_ONLY":
+        if is_connected and p.lane in _LIVE_INFER_LANES:
             ready_candidates.append(p)
 
     ready_candidates.sort(key=lambda item: (item.settings.priority_weight, item.provider_id))

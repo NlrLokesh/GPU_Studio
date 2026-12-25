@@ -481,10 +481,11 @@ def _seed_projects() -> list[dict[str, Any]]:
             "project_id": "telugu-voice-studio",
             "name": "Telugu Voice Studio",
             "default_commercial": 0,
-            "default_privacy": "INTERNAL",
+            "default_privacy": "PRIVATE_SENSITIVE",
             "daily_usd_equiv_cap": 0.0,
             "rpm_limit": 60,
             "project_type": "VOICE_APP",
+            "local_origin": "http://127.0.0.1:8000",
             "is_sample": 1,
         },
         {
@@ -548,6 +549,10 @@ def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
         conn.executescript(schema_sql)
         _ensure_v11_columns(conn)
         conn.execute("PRAGMA foreign_keys = ON;")
+
+        already_initialized = (
+            conn.execute("SELECT 1 FROM studio_settings WHERE id = 1").fetchone() is not None
+        )
 
         conn.execute(
             """
@@ -639,23 +644,26 @@ def init_db(db_path: str | Path, settings: Settings | None = None) -> None:
                     ),
                 )
 
-        for proj in _seed_projects():
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO projects (
-                    project_id, name, default_commercial, default_privacy,
-                    daily_usd_equiv_cap, rpm_limit, active, project_type, local_origin, is_sample, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)
-                """,
-                (
-                    proj["project_id"],
-                    proj["name"],
-                    proj["default_commercial"],
-                    proj["default_privacy"],
-                    proj["daily_usd_equiv_cap"],
-                    proj["rpm_limit"],
-                    proj["project_type"],
-                    proj["is_sample"],
-                    now,
-                ),
-            )
+        if not already_initialized:
+            for proj in _seed_projects():
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO projects (
+                        project_id, name, default_commercial, default_privacy,
+                        daily_usd_equiv_cap, rpm_limit, active,
+                        project_type, local_origin, is_sample, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                    """,
+                    (
+                        proj["project_id"],
+                        proj["name"],
+                        proj["default_commercial"],
+                        proj["default_privacy"],
+                        proj["daily_usd_equiv_cap"],
+                        proj["rpm_limit"],
+                        proj["project_type"],
+                        proj.get("local_origin"),
+                        proj["is_sample"],
+                        now,
+                    ),
+                )

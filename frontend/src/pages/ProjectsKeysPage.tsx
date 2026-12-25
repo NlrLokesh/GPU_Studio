@@ -325,7 +325,7 @@ export function ProjectsKeysPage({ projects, uiMode, onRefresh }: ProjectsKeysPa
           className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/55 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-100 shadow-lg shadow-emerald-950/30 transition hover:bg-emerald-500/30"
         >
           <Plus className="h-4 w-4" />
-          <span>+ Connect New Website / App</span>
+          <span>Connect New Website / App</span>
         </button>
       </div>
 
@@ -381,7 +381,7 @@ export function ProjectsKeysPage({ projects, uiMode, onRefresh }: ProjectsKeysPa
           <Globe className="mx-auto h-8 w-8 text-slate-500" />
           <h3 className="mt-3 text-sm font-bold text-white">No websites or apps connected yet</h3>
           <p className="mt-1 text-xs text-slate-400">
-            Click <strong>+ Connect New Website / App</strong> to connect your own app in seconds.
+            Click <strong>Connect New Website / App</strong> to connect your own app in seconds.
           </p>
         </section>
       ) : (

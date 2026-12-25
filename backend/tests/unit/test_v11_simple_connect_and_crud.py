@@ -390,3 +390,41 @@ def test_live_summary_reports_busy_idle_connected_gpus_antigravity_and_apps(tmp_
 
     # Confirm no pytest leftover state: check BreakerState enum referenced cleanly
     assert BreakerState.HEALTHY.value == "HEALTHY"
+
+
+def test_live_summary_never_picks_batch_only_colab_as_next_up(tmp_path: Path) -> None:
+    """When only local_cpu and batch-only colab (LANE_B) are connected, Next Up must be local_cpu."""
+    app, _, _, _ = _make_v11_app(tmp_path)
+    with TestClient(app) as client:
+        r = client.get("/v1/live-summary")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["active_gpu_right_now"]["status"] == "READY"
+        assert data["active_gpu_right_now"]["provider_id"] == "local_cpu"
+        assert data["active_gpu_right_now"]["provider_id"] != "colab"
+        assert all(
+            b["provider_id"] != "colab"
+            for b in data["active_gpu_right_now"]["backup_chain"]
+        )
+        # telugu-voice-studio seed defaults to PRIVATE_SENSITIVE + http://127.0.0.1:8000
+        projs = {p["project_id"]: p for p in client.get("/v1/projects").json()}
+        assert projs["telugu-voice-studio"]["default_privacy"] == "PRIVATE_SENSITIVE"
+        assert projs["telugu-voice-studio"]["local_origin"] == "http://127.0.0.1:8000"
+
+
+def test_deleted_sample_project_stays_deleted_after_reinit(tmp_path: Path) -> None:
+    """Once studio_settings exists, re-running init_db must NOT resurrect deleted sample projects."""
+    app, db_path, _, _ = _make_v11_app(tmp_path)
+    with TestClient(app) as client:
+        r_del = client.delete("/v1/projects/wave-back")
+        assert r_del.status_code == 200
+        assert all(p["project_id"] != "wave-back" for p in client.get("/v1/projects").json())
+
+    # Simulate server restart calling init_db on the already-initialized DB
+    init_db(db_path)
+
+    app2, _, _, _ = _make_v11_app(tmp_path)
+    with TestClient(app2) as client2:
+        ids = {p["project_id"] for p in client2.get("/v1/projects").json()}
+        assert "wave-back" not in ids
+        assert "telugu-voice-studio" in ids

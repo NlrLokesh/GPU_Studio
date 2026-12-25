@@ -123,21 +123,21 @@ def test_chaos_routes_enabled_in_development_and_local(
         )
 
 
-def test_release_version_1_1_0_across_config_app_and_health(
+def test_release_version_1_1_1_across_config_app_and_health(
     tmp_path: Path,
 ) -> None:
-    """Verify STUDIO_VERSION, FastAPI app.version, and GET /v1/health all report 1.1.0."""
-    assert STUDIO_VERSION == "1.1.0"
+    """Verify STUDIO_VERSION, FastAPI app.version, and GET /v1/health all report 1.1.1."""
+    assert STUDIO_VERSION == "1.1.1"
 
     application = _make_app_for_env(tmp_path, "development")
-    assert application.version == "1.1.0"
+    assert application.version == "1.1.1"
 
     with TestClient(application) as client:
         resp = client.get("/v1/health")
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "ok"
-        assert body["version"] == "1.1.0"
+        assert body["version"] == "1.1.1"
 
 
 def test_start_studio_ps1_static_loopback_and_hygiene_checks() -> None:

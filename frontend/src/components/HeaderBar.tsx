@@ -92,7 +92,7 @@ export function HeaderBar({
                   Virtual GPU Studio
                 </h1>
                 <span className="rounded-md border border-slate-700/80 bg-slate-900/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-mono">
-                  v{health?.version ?? "1.1.0"}
+                  v{health?.version ?? "1.1.1"}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">

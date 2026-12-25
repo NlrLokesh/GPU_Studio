@@ -59,15 +59,19 @@ try {
             throw "Frontend node_modules not found. Run: npm --prefix frontend install"
         }
         Write-Host "Starting Dark Telemetry Studio UI on http://${BindHost}:${FrontendPort} ..." -ForegroundColor Cyan
-        $FrontendArgs = @(
-            "run",
-            "dev",
-            "--",
-            "--host",
-            $BindHost,
-            "--port",
-            "$FrontendPort"
-        )
+        if ($BindHost -eq "127.0.0.1" -and $FrontendPort -eq 5173) {
+            $FrontendArgs = @("run", "dev")
+        } else {
+            $FrontendArgs = @(
+                "exec",
+                "--",
+                "vite",
+                "--host",
+                $BindHost,
+                "--port",
+                "$FrontendPort"
+            )
+        }
         $FrontendProc = Start-Process -FilePath "npm.cmd" `
             -ArgumentList $FrontendArgs `
             -WorkingDirectory $FrontendDir `

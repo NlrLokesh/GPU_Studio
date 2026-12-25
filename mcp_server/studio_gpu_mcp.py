@@ -39,7 +39,7 @@ except ImportError:
 logger = logging.getLogger("studio_gpu_mcp")
 
 SERVER_NAME = "virtual-gpu-studio"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8787"
 
